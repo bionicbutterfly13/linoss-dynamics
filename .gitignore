@@ -11,3 +11,6 @@ __pycache__/
 .venv/
 venv/
 .DS_Store
+
+# Local Serena MCP project state
+.serena/
