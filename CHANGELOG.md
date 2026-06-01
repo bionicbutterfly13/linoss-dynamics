@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+- Hardened validation for damping, oscillator parameters, process-noise covariance, and MLE inputs.
+- Avoided overflow/NaN in strongly overdamped closed-form oscillator steps.
+
 ## [0.2.0] — 2026-05-07
 
 ### Added

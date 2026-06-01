@@ -29,6 +29,7 @@ from .solver import (
     InvalidDampingError,
     InvalidShapeError,
     LinOSSError,  # noqa: F401  re-exported for convenience
+    _require_finite,
 )
 
 __all__ = ["damped_oscillator_closed_form"]
@@ -82,6 +83,11 @@ def _broadcast_params(
     z_a = z_a.copy().astype(float)
     omega_a = omega_a.copy().astype(float)
     gamma_a = gamma_a.copy().astype(float)
+
+    _require_finite("y", y_a)
+    _require_finite("z", z_a)
+    _require_finite("omega", omega_a)
+    _require_finite("gamma", gamma_a)
 
     if np.any(omega_a <= 0.0):
         raise ValueError(f"omega must be positive, got {omega_a!r}")
@@ -159,15 +165,15 @@ def _matrix_exp_row(
         g = gamma[od]
         w = omega[od]
         wh = np.sqrt(discriminant[od])
-        edt = np.exp(-g * dt)
-        ch = np.cosh(wh * dt)
-        sh = np.sinh(wh * dt)
-        sinch = sh / wh        # sinh(ω_h·dt)/ω_h
+        exp_slow = np.exp((-g + wh) * dt)
+        exp_fast = np.exp((-g - wh) * dt)
+        cosh_scaled = 0.5 * (exp_slow + exp_fast)
+        sinh_scaled = 0.5 * (exp_slow - exp_fast) / wh
 
-        m00[od] = edt * (ch + g * sinch)
-        m01[od] = edt * sinch
-        m10[od] = edt * (-w**2 * sinch)
-        m11[od] = edt * (ch - g * sinch)
+        m00[od] = cosh_scaled + g * sinh_scaled
+        m01[od] = sinh_scaled
+        m10[od] = -w**2 * sinh_scaled
+        m11[od] = cosh_scaled - g * sinh_scaled
 
     return m00, m01, m10, m11
 
@@ -225,7 +231,9 @@ def damped_oscillator_closed_form(
         arrays.
 
     Raises:
-        ValueError: If ``dt <= 0`` or any entry of ``omega`` is non-positive.
+        ValueError: If ``dt`` is non-finite/non-positive or any entry of
+            ``omega`` is non-positive.
+        LinOSSError: If state or parameter arrays contain non-finite values.
         InvalidDampingError: If any entry of ``gamma`` is negative.
         InvalidShapeError: If ``y``, ``z``, ``omega``, ``gamma`` cannot be
             broadcast to a common 1-D shape.
@@ -239,8 +247,8 @@ def damped_oscillator_closed_form(
         True
     """
     dt_f = float(dt)
-    if dt_f <= 0.0:
-        raise ValueError(f"dt must be strictly positive, got {dt!r}")
+    if not np.isfinite(dt_f) or dt_f <= 0.0:
+        raise ValueError(f"dt must be strictly positive and finite, got {dt!r}")
 
     y_a, z_a, omega_a, gamma_a = _broadcast_params(y, z, omega, gamma)
 

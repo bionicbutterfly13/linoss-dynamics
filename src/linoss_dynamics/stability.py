@@ -7,7 +7,9 @@ from typing import Any
 import numpy as np
 
 from .solver import (
+    InvalidDampingError,
     InvalidShapeError,
+    _diagonal_vector,
     _normalize_mode,
 )
 
@@ -18,6 +20,29 @@ __all__ = [
     "period_from_omega",
     "harmonic_stack",
 ]
+
+
+def _parameter_vector(name: str, value: Any) -> np.ndarray:
+    arr = np.asarray(value, dtype=float)
+    if not np.all(np.isfinite(arr)):
+        raise InvalidShapeError(f"{name} must contain only finite values")
+    if arr.ndim == 0:
+        return arr.reshape(1)
+    if arr.ndim == 1:
+        return arr.astype(float, copy=True).reshape(-1)
+    if arr.ndim == 2 and arr.shape[0] == arr.shape[1]:
+        off_diag = arr - np.diag(np.diag(arr))
+        if np.allclose(off_diag, 0.0):
+            return np.diag(arr).astype(float, copy=True)
+    raise InvalidShapeError(
+        f"{name} must be scalar, vector, or diagonal square matrix"
+    )
+
+
+def _stability_damping_vector(G: Any, a_size: int) -> np.ndarray:
+    if a_size == 1:
+        return _parameter_vector("G", G)
+    return _diagonal_vector("G", G, a_size)
 
 
 def is_stable(
@@ -41,9 +66,10 @@ def is_stable(
 
     Raises:
         UnsupportedModeError: If *mode* is not recognized.
+        InvalidShapeError: If ``A`` or ``G`` shapes are incompatible or non-finite.
     """
     mode_name = _normalize_mode(mode)
-    A_arr = np.asarray(A, dtype=float).reshape(-1)
+    A_arr = _parameter_vector("A", A)
 
     # Vacuously stable when A has no entries — nothing to violate any condition.
     if A_arr.size == 0:
@@ -54,7 +80,7 @@ def is_stable(
             neg_vals = A_arr[A_arr < 0.0]
             return False, f"A has negative entries {neg_vals!r}; implicit mode requires A >= 0"
         if G is not None:
-            G_arr = np.asarray(G, dtype=float).reshape(-1)
+            G_arr = _stability_damping_vector(G, A_arr.size)
             if np.any(G_arr < 0.0):
                 neg_vals = G_arr[G_arr < 0.0]
                 return False, f"G has negative entries {neg_vals!r}; implicit mode requires G >= 0"
@@ -65,13 +91,15 @@ def is_stable(
         return False, "dt required for IMEX stability check"
 
     dt_f = float(dt)
+    if not np.isfinite(dt_f) or dt_f <= 0.0:
+        return False, "dt must be finite and positive for IMEX stability check"
 
     if np.any(A_arr < 0.0):
         neg_vals = A_arr[A_arr < 0.0]
         return False, f"A has negative entries {neg_vals!r}; IMEX mode requires A >= 0"
 
     if G is not None:
-        G_arr = np.asarray(G, dtype=float).reshape(-1)
+        G_arr = _stability_damping_vector(G, A_arr.size)
         if np.any(G_arr < 0.0):
             neg_vals = G_arr[G_arr < 0.0]
             return False, f"G has negative entries {neg_vals!r}; IMEX mode requires G >= 0"
@@ -137,14 +165,24 @@ def freq_damping_to_oscillator_block(
         Shape ``(2, 2)`` NumPy float array.
 
     Raises:
-        InvalidShapeError: If *omega* is negative.
+        InvalidShapeError: If *omega* is negative or non-finite.
+        InvalidDampingError: If *gamma* is negative or non-finite.
+        ValueError: If *dt* is non-finite.
     """
     omega_f = float(omega)
     gamma_f = float(gamma)
     dt_f = float(dt)
 
+    if not np.isfinite(omega_f):
+        raise InvalidShapeError(f"omega must be finite, got {omega!r}")
+    if not np.isfinite(gamma_f):
+        raise InvalidDampingError(f"gamma must be finite, got {gamma!r}")
+    if not np.isfinite(dt_f):
+        raise ValueError(f"dt must be finite, got {dt!r}")
     if omega_f < 0.0:
         raise InvalidShapeError(f"omega must be non-negative, got {omega!r}")
+    if gamma_f < 0.0:
+        raise InvalidDampingError(f"gamma must be non-negative, got {gamma!r}")
 
     decay = np.exp(-gamma_f * dt_f)
     c = decay * np.cos(omega_f * dt_f)
@@ -194,6 +232,7 @@ def harmonic_stack(
     Raises:
         InvalidShapeError: If *omegas* and *dampings* have different lengths,
             or if any omega is negative.
+        InvalidDampingError: If any damping is negative.
     """
     omegas_arr = np.asarray(omegas, dtype=float).reshape(-1)
     n = omegas_arr.size

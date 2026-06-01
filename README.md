@@ -6,7 +6,7 @@
 ![Status](https://img.shields.io/badge/status-public%20alpha-orange)
 
 `linoss-dynamics` is a small NumPy runtime package for LinOSS-style oscillator
-dynamics with explicit non-negative damping support.
+stepping with explicit non-negative damping support.
 
 Status: **public alpha**.
 
@@ -22,8 +22,10 @@ trainable layers (`LinOSSLayer`, `LinOSSBlock`, `LinOSS`) inside a deep-learning
 model. It is the right choice when you are building or training a sequence model
 that uses LinOSS as a learnable encoder.
 
-`linoss-dynamics` is a **runtime physics package**. Same mathematics, different
-audience and abstraction:
+`linoss-dynamics` is a **runtime physics package**. It keeps the oscillator
+stepping idea and IM/IMEX discretization family, but presents them as small
+NumPy functions for deterministic runtime use rather than trainable neural
+network layers:
 
 | Dimension | Upstream `tk-rusch/linoss` | `linoss-dynamics` |
 |---|---|---|

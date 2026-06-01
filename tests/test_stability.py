@@ -12,7 +12,7 @@ from linoss_dynamics.stability import (
     is_stable,
     period_from_omega,
 )
-from linoss_dynamics.solver import InvalidShapeError, UnsupportedModeError
+from linoss_dynamics.solver import InvalidDampingError, InvalidShapeError, UnsupportedModeError
 
 
 # ---------------------------------------------------------------------------
@@ -57,6 +57,12 @@ def test_is_stable_im_alias():
 # ---------------------------------------------------------------------------
 # is_stable — IMEX mode
 # ---------------------------------------------------------------------------
+
+
+def test_is_stable_imex_nan_dt_returns_false():
+    stable, reason = is_stable(np.array([1.0]), mode="implicit_explicit", dt=np.nan)
+    assert stable is False
+    assert "finite and positive" in reason
 
 
 def test_is_stable_imex_no_dt_returns_false():
@@ -215,6 +221,16 @@ def test_freq_damping_to_oscillator_block_negative_omega_raises():
         freq_damping_to_oscillator_block(-1.0, 0.0)
 
 
+def test_freq_damping_to_oscillator_block_nan_gamma_raises():
+    with pytest.raises(InvalidDampingError, match="finite"):
+        freq_damping_to_oscillator_block(1.0, np.nan)
+
+
+def test_freq_damping_to_oscillator_block_negative_gamma_raises():
+    with pytest.raises(InvalidDampingError, match="non-negative"):
+        freq_damping_to_oscillator_block(1.0, -0.1)
+
+
 def test_freq_damping_to_oscillator_block_known_values():
     # omega=pi/2, gamma=0, dt=1 → 90-degree rotation
     block = freq_damping_to_oscillator_block(np.pi / 2, 0.0, 1.0)
@@ -302,6 +318,16 @@ def test_harmonic_stack_no_dampings_defaults_to_zero():
 def test_harmonic_stack_mismatched_lengths_raises():
     with pytest.raises(InvalidShapeError, match="same length"):
         harmonic_stack([1.0, 2.0], [0.1], dt=1.0)
+
+
+def test_harmonic_stack_negative_damping_raises():
+    with pytest.raises(InvalidDampingError, match="non-negative"):
+        harmonic_stack([1.0], [-0.1])
+
+
+def test_is_stable_mismatched_g_shape_raises():
+    with pytest.raises(InvalidShapeError):
+        is_stable(np.ones(2), G=np.ones(3), mode="implicit")
 
 
 def test_harmonic_stack_three_oscillators_6x6():

@@ -81,7 +81,7 @@ Advance one LinOSS step. When `damping` or `G` is provided, dispatches to `dampe
 
 **Returns** `(y_next, z_next, metrics)` — next state and a dict with `mode`, `energy_before`, `energy_after`, `delta_energy`, `damping_mode`.
 
-**Raises** `InvalidShapeError`, `InvalidDampingError`, `UnsupportedModeError`.
+**Raises** `InvalidShapeError`, `InvalidDampingError`, `UnsupportedModeError`, or `LinOSSError` for non-finite numeric inputs.
 
 **Example**
 
@@ -115,7 +115,7 @@ Advance one LinOSS step with explicit non-negative damping `G`. Negative values 
 
 **Returns** `(y_next, z_next, metrics)`. Metrics include `damping_mode: "explicit_g"` and the resolved `damping` vector.
 
-**Raises** `InvalidShapeError`, `InvalidDampingError`, `UnsupportedModeError`.
+**Raises** `InvalidShapeError`, `InvalidDampingError`, `UnsupportedModeError`, or `LinOSSError` for non-finite numeric inputs.
 
 ---
 
@@ -150,7 +150,7 @@ Run `linoss_step` over a time-varying input sequence, returning the full traject
 
 **Returns** `(Y, Z, metrics_seq)` where `Y` and `Z` have shape `(T+1, n)` including the initial state, and `metrics_seq` is a list of length `T`.
 
-**Raises** `InvalidShapeError`, `InvalidDampingError`, `UnsupportedModeError`.
+**Raises** `InvalidShapeError`, `InvalidDampingError`, `UnsupportedModeError`, or `LinOSSError` for non-finite numeric inputs.
 
 **Example**
 
@@ -248,7 +248,7 @@ For `"implicit_explicit"` mode: stable when `A >= 0`, `G >= 0`, and `dt^2 * max(
 
 **Returns** `(bool, str)` — stability flag and human-readable explanation.
 
-**Raises** `UnsupportedModeError`.
+**Raises** `UnsupportedModeError` for unknown modes; `InvalidShapeError` when `A` or `G` shapes are incompatible or non-finite.
 
 **Example**
 
@@ -288,7 +288,7 @@ Return a 2×2 real-form discrete state-transition block for a single harmonic os
 
 **Returns** Shape `(2, 2)` NumPy float array.
 
-**Raises** `InvalidShapeError` if `omega < 0`.
+**Raises** `InvalidShapeError` if `omega < 0` or non-finite; `InvalidDampingError` if `gamma < 0` or non-finite; `ValueError` if `dt` is non-finite.
 
 ---
 
@@ -320,7 +320,7 @@ Build a `(2N, 2N)` block-diagonal state matrix from `N` `(omega, damping)` pairs
 
 **Returns** Shape `(2N, 2N)` float array.
 
-**Raises** `InvalidShapeError` if `omegas` and `dampings` have different lengths.
+**Raises** `InvalidShapeError` if `omegas` and `dampings` have different lengths; `InvalidDampingError` if any damping is negative.
 
 ---
 
@@ -361,7 +361,7 @@ Supports **variable `dt` between calls** — each call may use a different time 
 
 **Returns** `(y_next, z_next)` at time `t + dt`, both 1-D float64 arrays.
 
-**Raises** `ValueError` if `dt <= 0` or any `omega <= 0`. `InvalidDampingError` if any `gamma < 0`. `InvalidShapeError` if shapes are incompatible.
+**Raises** `ValueError` if `dt <= 0`/non-finite or any `omega <= 0`. `InvalidDampingError` if any `gamma < 0`. `InvalidShapeError` if shapes are incompatible. `LinOSSError` if state or parameter arrays contain non-finite values.
 
 **Example**
 
@@ -378,7 +378,7 @@ y1, z1 = damped_oscillator_closed_form(y, z, omega=1.0, gamma=0.0, dt=np.pi)
 
 ## Probabilistic (`linoss_dynamics.discretize`, `linoss_dynamics.filters`, `linoss_dynamics.fit`)
 
-These symbols require `pip install linoss-dynamics[probabilistic]` (SciPy). Importing without SciPy will succeed, but calling any function raises `LinOSSError` with an install hint.
+Discretization and fitting symbols require `pip install linoss-dynamics[probabilistic]` (SciPy). Importing without SciPy succeeds, but calling SciPy-gated functions raises `LinOSSError` with an install hint. `kalman_filter` and `rts_smoother` are NumPy-only and are grouped here because they operate on probabilistic state-space outputs.
 
 ---
 
@@ -399,7 +399,7 @@ Exact discretization of `dx = A_c·x·dt + L·dW` using van Loan's matrix-expone
 
 **Returns** `(Ad, Qd)` — discrete state-transition and process-noise covariance, both `(n, n)`.
 
-**Raises** `LinOSSError` if SciPy is missing; `InvalidShapeError` for shape violations; `ValueError` if `dt <= 0`.
+**Raises** `LinOSSError` if SciPy is missing; `InvalidShapeError` for shape violations; `ValueError` if `dt <= 0` or `Qc` is not symmetric positive semi-definite.
 
 ---
 
@@ -435,11 +435,11 @@ def oscillator_mats(
 
 Build `(Ad, Qd, Bd)` for a single forced damped oscillator with continuous-time dynamics `ẏ = z`, `ż = -ω²y - 2βz + κu + σ_proc·w`.
 
-**Parameters** `beta` — damping coefficient; `omega` — natural frequency; `sigma_proc` — process noise std dev; `dt` — time step; `kappa` — control gain.
+**Parameters** `beta` — non-negative damping coefficient; `omega` — positive natural frequency; `sigma_proc` — non-negative process noise std dev; `dt` — positive time step; `kappa` — finite control gain.
 
 **Returns** `(Ad, Qd, Bd)` where `Ad` and `Qd` are `(2, 2)` and `Bd` is `(2, 1)`.
 
-**Raises** `LinOSSError` if SciPy is missing; `ValueError` if `dt <= 0`.
+**Raises** `LinOSSError` if SciPy is missing; `InvalidDampingError` if `beta < 0`; `ValueError` if `omega <= 0`, `sigma_proc < 0`, `dt <= 0`, or `kappa` is not finite.
 
 **Example**
 
@@ -539,7 +539,7 @@ Fit `(beta, omega, sigma_proc, sigma_obs)` of a single damped oscillator SSM by 
 
 **Returns** Dict with fitted parameters (`beta`, `omega`, `sigma_proc`, `sigma_obs`, `period`, `mean_y`), matrices (`Ad`, `Qd`, `Bd`, `H`, `R`), and filter outputs (`filt`, `smooth`, `optim`).
 
-**Raises** `LinOSSError` if SciPy is missing; `ValueError` if `dt <= 0`.
+**Raises** `LinOSSError` if SciPy is missing; `InvalidShapeError` for invalid `u` or `init` shape; `ValueError` if `y` is empty/non-finite, `dt <= 0`, or `init` contains non-positive/non-finite values.
 
 **Example**
 

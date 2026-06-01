@@ -23,6 +23,11 @@ class UnsupportedModeError(LinOSSError):
     """Raised when a discretization mode is not supported."""
 
 
+def _require_finite(name: str, arr: np.ndarray) -> None:
+    if not np.all(np.isfinite(arr)):
+        raise LinOSSError(f"{name} must contain only finite values")
+
+
 def _normalize_mode(mode: str) -> str:
     normalized = str(mode or "implicit").lower().replace("-", "_")
     if normalized in {"im", "implicit"}:
@@ -39,11 +44,14 @@ def _state_vectors(y: Any, z: Any) -> tuple[np.ndarray, np.ndarray]:
         raise InvalidShapeError(
             f"y and z must have the same shape, got {y_arr.shape} and {z_arr.shape}"
         )
+    _require_finite("y", y_arr)
+    _require_finite("z", z_arr)
     return y_arr, z_arr
 
 
 def _diagonal_vector(name: str, value: Any, size: int) -> np.ndarray:
     arr = np.asarray(value, dtype=float)
+    _require_finite(name, arr)
     if arr.ndim == 0:
         return np.full(size, float(arr))
     if arr.ndim == 1:
@@ -66,6 +74,7 @@ def _forcing_vector(B: Any, u: Any, size: int) -> np.ndarray:
 
     if B is None:
         u_arr = np.asarray(u, dtype=float)
+        _require_finite("u", u_arr)
         if u_arr.ndim == 0:
             return np.full(size, float(u_arr))
         u_flat = u_arr.reshape(-1)
@@ -78,6 +87,8 @@ def _forcing_vector(B: Any, u: Any, size: int) -> np.ndarray:
 
     B_arr = np.asarray(B, dtype=float)
     u_arr = np.asarray(u, dtype=float)
+    _require_finite("B", B_arr)
+    _require_finite("u", u_arr)
 
     if B_arr.ndim == 1:
         if B_arr.size != size:
@@ -153,6 +164,8 @@ def linoss_step(
     A_vec = _diagonal_vector("A", A, y_arr.size)
     forcing = _forcing_vector(B, u, y_arr.size)
     dt_f = float(dt)
+    if not np.isfinite(dt_f):
+        raise LinOSSError("dt must be finite")
     mode_name = _normalize_mode(mode)
     before = energy(y_arr, z_arr, A_vec)
 
@@ -196,6 +209,8 @@ def damped_linoss_step(
 
     forcing = _forcing_vector(B, u, y_arr.size)
     dt_f = float(dt)
+    if not np.isfinite(dt_f):
+        raise LinOSSError("dt must be finite")
     mode_name = _normalize_mode(mode)
     before = energy(y_arr, z_arr, A_vec)
 

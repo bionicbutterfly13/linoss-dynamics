@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "linoss-dynamics"
 version = "0.2.0"
-description = "Small NumPy runtime helpers for LinOSS-style oscillator dynamics with explicit damping."
+description = "NumPy runtime helpers for LinOSS-style oscillator stepping with explicit damping."
 readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"

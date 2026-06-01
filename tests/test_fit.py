@@ -8,6 +8,7 @@ import pytest
 scipy = pytest.importorskip("scipy")
 
 from linoss_dynamics.discretize import oscillator_mats  # noqa: E402
+from linoss_dynamics.solver import InvalidShapeError  # noqa: E402
 from linoss_dynamics.fit import fit_oscillator_mle  # noqa: E402
 
 
@@ -186,6 +187,33 @@ class TestNoForcingPath:
         assert isinstance(result["omega"], float)
         assert result["omega"] > 0
         assert result["beta"] > 0
+
+
+class TestInputValidation:
+    """Invalid fit inputs should fail before optimizer work starts."""
+
+    def test_fit_rejects_empty_y(self) -> None:
+        with pytest.raises(ValueError, match="at least one observation"):
+            fit_oscillator_mle(np.array([]), dt=0.05)
+
+    def test_fit_rejects_nonfinite_y(self) -> None:
+        with pytest.raises(ValueError, match="finite observations"):
+            fit_oscillator_mle(np.array([0.0, np.nan]), dt=0.05)
+
+    def test_fit_rejects_bad_u_length(self) -> None:
+        y = np.zeros(5)
+        with pytest.raises(InvalidShapeError, match="length 5"):
+            fit_oscillator_mle(y, dt=0.05, u=np.zeros(4))
+
+    def test_fit_rejects_bad_init_shape(self) -> None:
+        y = np.zeros(5)
+        with pytest.raises(InvalidShapeError, match="4-tuple"):
+            fit_oscillator_mle(y, dt=0.05, init=(0.1, 2.0, 0.3))
+
+    def test_fit_rejects_nonpositive_init(self) -> None:
+        y = np.zeros(5)
+        with pytest.raises(ValueError, match="strictly positive"):
+            fit_oscillator_mle(y, dt=0.05, init=(0.0, 2.0, 0.3, 0.2))
 
 
 class TestWithForcingPath:

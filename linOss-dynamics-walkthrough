@@ -1,368 +1,231 @@
+# Building a Runtime Walkthrough for `linoss-dynamics`
 
+This package is not the original LinOSS research implementation.
 
-M:  Summarize what problem it solves,
-  what its key methods do, and what design decisions stand out. Don't write
-  any article yet — just audit and explain back to me.
+The original LinOSS code lives at [`tk-rusch/linoss`](https://github.com/tk-rusch/linoss). That repository is the official implementation for the LinOSS paper. It is built for training sequence models with JAX and Equinox, and its core path is sequence-level: run a learned state-space layer over an input sequence using scan-friendly IM or IMEX updates.
 
-L:  src/linoss_dynamics/solver.py:1 solves a practical runtime problem: advance oscillatory state through
-  time using NumPy, while keeping frequency/stiffness and damping separate.
+`linoss-dynamics` has a different job.
 
-  For a cognition, active-inference, or memory audience: this is a small dynamics kernel for systems
-  where state is not just “stored,” but evolves. y is the displacement-like state, z is velocity-like
-  state, A controls how strongly the system oscillates, and G controls damping/forgetting. That makes
-  it useful as a deterministic substrate for oscillatory memory, control loops, replay-safe
-  simulations, or host systems that need simple state evolution without a deep-learning stack.
+It takes the oscillator-stepping part of that lineage and turns it into a small NumPy runtime package. The target user is not necessarily training a neural network. The target user may be simulating memory, testing a control loop, running a replay-safe agent kernel, teaching oscillator state updates, or fitting a simple damped oscillator to observed data.
 
-  Key Methods / Functions
+That is the main distinction:
 
-  - linoss_step(...) is the main one-step update. It advances (y, z) by dt using A, optional forcing
-    via B/u, and either implicit or implicit_explicit mode.
+- upstream LinOSS: trainable JAX/Equinox sequence-model code
+- `linoss-dynamics`: deterministic NumPy runtime helpers for oscillator stepping
 
-    meaning: It means linoss_step(...) takes the oscillator’s current state and computes its next state after one
-  small time interval.
+The point is not to claim invention of LinOSS or D-LinOSS. The point is to make a narrow runtime primitive easy to inspect, test, damp, drive with input, and reuse.
 
-  In this code:
+## The Smallest Thing the Package Does
 
-  - y = current position / displacement-like state
-  - z = current velocity / momentum-like state
-  - dt = how far forward in time to step
-  - A = stiffness / frequency parameter; it controls how strongly the system “pulls back” and
-    oscillates
-  - B and u = optional external input; they let something outside the oscillator push or drive it
-  - mode = the numerical stepping rule used to compute the next state
+The core file is [`src/linoss_dynamics/solver.py`](src/linoss_dynamics/solver.py).
 
-  So conceptually:
+The smallest useful call is `linoss_step(...)`.
 
-  y_next, z_next, metrics = linoss_step(y, z, A, dt=0.1)
+```python
+import numpy as np
+from linoss_dynamics import linoss_step
 
-  means:
+y = np.array([1.0])
+z = np.array([0.0])
+A = np.array([4.0])
 
-  “Given where the oscillator is now (y) and how fast it is moving (z), move it forward by 0.1 time
-  units under stiffness/frequency A, and tell me the new position, new velocity, and energy metrics.”
+y_next, z_next, metrics = linoss_step(y, z, A, dt=0.1)
+```
 
-  implicit and implicit_explicit are two different numerical update schemes. The important practical
-  difference is that implicit is generally more stable for oscillator dynamics, while implicit_explicit
-  is a split update style that is closer to a direct step but has stricter stability limits.
+In plain language:
 
-   Example from this project’s API:
+> Given where the oscillator is now, and how fast it is moving, move it forward by one small time step.
 
-  import numpy as np
-  from linoss_dynamics import linoss_step
+The names are compact because the math is compact:
 
-  y = np.array([1.0])   # current position: displaced from center
-  z = np.array([0.0])   # current velocity: not moving yet
-  A = np.array([4.0])   # stiffness/frequency: stronger pull back
-  dt = 0.1              # move forward 0.1 time units
+- `y` is the displacement-like state.
+- `z` is the velocity-like state.
+- `A` is stiffness or frequency pressure.
+- `dt` is the amount of time to move forward.
+- `metrics` tells you what happened to the oscillator's energy.
 
-  y_next, z_next, metrics = linoss_step(
-      y,
-      z,
-      A,
-      dt=dt,
-      mode="implicit",
-  )
+For this example, `A = 4.0` means the system has a strong pull back toward center. Starting at `y = 1.0` and `z = 0.0`, the next state moves back toward center and picks up negative velocity.
 
-  print(y_next)
-  print(z_next)
-  print(metrics)
+That is useful because a lot of real systems do not just store a value. They evolve.
 
-  What this means physically:
+Attention rises, dips, and recovers. A memory trace can be cued, linger, then settle. A control signal can ring before stabilizing. A sensor trace can oscillate around a baseline. `linoss_step(...)` gives you a small deterministic update rule for that kind of state.
 
-  You start with the oscillator pulled away from center: y = 1.0.
+## Why `A` and `G` Are Separate
 
-  It has no velocity yet: z = 0.0.
+The design decision that matters most is the boundary between `A` and `G`.
 
-  Because A = 4.0, the system pulls back toward center. After one step, y_next should be slightly
-  smaller than 1.0, and z_next should be negative because the oscillator has started moving back.
+In this package:
 
-  For this specific input, the update is approximately:
+- `A` controls stiffness, frequency, or recurrence pressure.
+- `G` controls damping, dissipation, or forgetting.
 
-  y_next = [0.96153846]
-  z_next = [-0.38461538]
+That boundary is visible in `damped_linoss_step(...)` in [`src/linoss_dynamics/solver.py`](src/linoss_dynamics/solver.py).
 
-  The metrics look like:
+```python
+import numpy as np
+from linoss_dynamics import damped_linoss_step
 
-  {
-      "mode": "implicit",
-      "energy_before": 2.0,
-      "energy_after": 1.923076923076923,
-      "delta_energy": -0.0769230769230771,
-      "damping_mode": "none",
-  }
+y = np.array([1.0])
+z = np.array([0.0])
+A = np.array([4.0])
+G = np.array([0.5])
 
-  So in plain language:
+y_next, z_next, metrics = damped_linoss_step(y, z, A, G, dt=0.1)
+```
 
-  “Start at position 1.0, standing still. Step forward by 0.1. The oscillator begins moving back toward
-  center, so position becomes about 0.96, velocity becomes about -0.38, and the solver reports the
-  energy before and after the step.”
+This answers a slightly different question:
 
-  A more grounded way to say it:
+> Where does the oscillator go next if it is also losing energy over time?
 
-  Imagine you are tracking a person’s attention during a work session.
+The bell analogy is useful.
 
-  Their focus does not just go up or down randomly. It often has rhythm: they engage, fatigue, recover,
-  get pulled by a stimulus, settle again. You can model that as an oscillator.
+`A` is the tone of the bell. A small bell rings at a different frequency than a large bell.
 
-  In that use case:
+`G` is what happens when you touch the bell after striking it. The tone may be the same, but the ringing dies faster.
 
-  - y = current attention level relative to baseline
-    Example: y = 1.0 means attention is elevated.
-  - z = momentum of attention
-    Example: z = 0.0 means attention is not currently rising or falling.
-  - A = how strongly the system tends to cycle back
-    A higher A means attention snaps back or oscillates faster.
-  - dt = the time step
-    Example: move the model forward by 6 seconds, 1 minute, etc.
-  - B/u = external input
-    Example: a notification, memory cue, task prompt, alarm, or environmental stimulus.
-  - G = damping / forgetting
-    Example: how quickly the attention spike fades instead of ringing forever.
+That separation gives you control. If a memory trace fades too quickly, change `G`. If it recurs at the wrong rhythm, change `A`. If those two ideas are folded into one parameter, you cannot tell whether a change came from altered rhythm or altered forgetting.
 
-  So linoss_step(...) could mean:
+The package validates that `G` is non-negative. Negative damping would inject energy instead of dissipating it, so [`InvalidDampingError`](src/linoss_dynamics/solver.py) is raised before the state update can pretend that bad physics is acceptable.
 
-  “Given this person’s current attention state and whether that attention is rising or falling, predict
-  the next moment after a cue or interruption, while accounting for the natural rhythm of attention and
-  how quickly that rhythm fades.”
+## Inputs Let the Outside World Push the System
 
-  Concrete example:
+An oscillator by itself follows its internal dynamics. Runtime systems usually need outside events too.
 
-  A notification arrives while someone is focused.
+`linoss_step(...)` supports forcing through `B` and `u`. `linoss_scan(...)` runs the same idea across a whole input sequence.
 
-  Before:
-  attention is high
-  attention momentum is flat
-  a notification pushes the system
-  damping controls how quickly the disturbance fades
+```python
+import numpy as np
+from linoss_dynamics import linoss_scan
 
-  After one step:
-  attention may dip or shift
-  momentum changes
-  energy tells you whether the system is still activated or settling
+U = np.array([
+    [0.0],   # no stimulus
+    [1.0],   # cue arrives
+    [0.5],   # weaker follow-up cue
+    [0.0],   # no new cue
+    [-0.4],  # calming or inhibitory input
+])
 
-  For memory, the analogy is similar:
+A = np.array([2.0])
 
-  y is how active a memory trace is right now.
+Y, Z, metrics = linoss_scan(U, A, dt=0.25)
+```
 
-  z is whether that trace is becoming more or less active.
+One step asks:
 
-  A is the tendency of that trace to recur rhythmically.
+> What happens next?
 
-  G is forgetting or stabilization pressure.
+A scan asks:
 
-  B/u is a cue that reactivates the memory.
+> What happens across the whole timeline?
 
-  Then linoss_step(...) means:
+That makes the package useful for examples like:
 
-  “Given the current activation of a memory and its direction of change, move it forward one moment
-  after a cue, and tell me whether the memory trace is amplifying, fading, or settling.”
+- a notification pushing attention away from baseline
+- a memory cue reactivating a trace
+- a calming input reducing arousal
+- repeated prompts driving a control loop
+- a replayed event stream where every state transition must be deterministic
 
+The full trajectory comes back as `Y` and `Z`, with one metrics dictionary per step.
 
+## Energy Metrics Make the Step Inspectable
 
+The solver does not only return the next state. It also returns diagnostics:
 
+- `energy_before`
+- `energy_after`
+- `delta_energy`
+- `mode`
+- `damping_mode`
 
--------------------
+Those values are small, but they change the development experience.
 
+Without energy metrics, a state update can look plausible while quietly gaining energy, ringing too long, or failing to settle. With metrics, a caller can ask direct questions:
 
+- Did this cue activate the system?
+- Did damping remove energy?
+- Is the system settling?
+- Is the oscillator still ringing?
 
+The helpers `energy(...)`, `delta_energy(...)`, and `convergence_window(...)` live in [`src/linoss_dynamics/solver.py`](src/linoss_dynamics/solver.py). They are intentionally simple because their job is not to hide the dynamics. Their job is to make the dynamics easier to inspect.
 
+## The Runtime Surface Stays Small
 
-  - damped_linoss_step(...) is the explicit damping path. It takes G, validates that it is non-
-    negative, and applies damping without folding it into A.
+The package boundary is documented in [`docs/architecture.md`](docs/architecture.md).
 
-    damped_linoss_step(...) means: update the oscillator, but also include a separate “fade-out” or
-  “settling” force.
+The core stays NumPy-only. It does not bring in JAX, Equinox, graph databases, agent frameworks, web servers, event buses, or host-application services.
 
-  In plain terms:
+That makes the package easier to embed in places where the original training stack would be too heavy:
 
-  linoss_step(...) answers:
+- deterministic simulations
+- agent runtime kernels
+- tests and teaching examples
+- small control loops
+- reference checks for ports into another framework
 
-  “Where does the oscillating state go next?”
+Optional probabilistic tools are gated behind SciPy and live outside the core solver path:
 
-  damped_linoss_step(...) answers:
+- [`src/linoss_dynamics/discretize.py`](src/linoss_dynamics/discretize.py)
+- [`src/linoss_dynamics/filters.py`](src/linoss_dynamics/filters.py)
+- [`src/linoss_dynamics/fit.py`](src/linoss_dynamics/fit.py)
 
-  “Where does it go next if the system is also losing energy over time?”
+Those modules support exact discretization, Kalman filtering, RTS smoothing, and simple oscillator parameter fitting. They are useful, but they are not required for the basic NumPy runtime step.
 
-  The important part is that this package keeps two things separate:
+## What Was Hardened During the Verification Pass
 
-  - A = how strongly/frequently the system oscillates
-  - G = how quickly the oscillation fades, settles, or forgets
+The verification pass found a few places where the package could silently accept inputs that should fail early.
 
-  So “without folding it into A” means the code does not pretend damping is just a change in frequency.
-  It treats damping as its own control.
+Those fixes landed in the core runtime and optional probabilistic paths:
 
-  Example use case:
+- [`src/linoss_dynamics/solver.py`](src/linoss_dynamics/solver.py) now rejects non-finite state, parameter, forcing, damping, and `dt` values.
+- [`src/linoss_dynamics/stability.py`](src/linoss_dynamics/stability.py) now validates `A` and `G` shapes more strictly and rejects negative oscillator damping.
+- [`src/linoss_dynamics/continuous.py`](src/linoss_dynamics/continuous.py) avoids overflow/`NaN` in the strongly overdamped closed-form branch.
+- [`src/linoss_dynamics/discretize.py`](src/linoss_dynamics/discretize.py) validates process-noise covariance, oscillator parameters, and finite positive time steps.
+- [`src/linoss_dynamics/fit.py`](src/linoss_dynamics/fit.py) rejects invalid observations, bad forcing length, and invalid initial parameters before optimizer work starts.
 
-  Imagine a memory cue reactivates a thought.
+The public API reference in [`docs/api.md`](docs/api.md) and the unreleased notes in [`CHANGELOG.md`](CHANGELOG.md) were updated to match.
 
-  Without damping, the thought might keep ringing:
+## What This Lets You Do That the Upstream Code Is Not Trying to Do
 
-  cue -> memory activates -> keeps cycling strongly
+The upstream LinOSS code is for training sequence models. That is the right abstraction when the question is:
 
-  With damping:
+> Can this architecture learn long-sequence structure from data?
 
-  cue -> memory activates -> cycles briefly -> fades back down
+`linoss-dynamics` is for runtime stepping. It is the right abstraction when the question is:
 
-  In code terms:
+> Given this state now, what is the next deterministic oscillator state, and did the system gain or lose energy?
 
-  from linoss_dynamics import damped_linoss_step
-  import numpy as np
+That gives you a different set of practical affordances:
 
-  y = np.array([1.0])   # memory/attention is activated
-  z = np.array([0.0])   # no current momentum
-  A = np.array([4.0])   # how strongly it oscillates
-  G = np.array([0.5])   # how strongly it fades/settles
+- run one step at a time
+- keep damping separate from frequency
+- inspect energy drift
+- replay a sequence deterministically
+- test bad inputs with typed errors
+- embed the dynamics without a training framework
+- teach the oscillator update without a large machine-learning stack
 
-  y_next, z_next, metrics = damped_linoss_step(y, z, A, G, dt=0.1)
+The short version:
 
-  G must be non-negative because negative damping would mean the system injects energy instead of
-  dissipating it. In a cognition analogy, negative damping would be like a memory trace that
-  automatically intensifies forever instead of fading or stabilizing.
+> `linoss-dynamics` turns LinOSS-style oscillator dynamics into a small runtime tool: explicit state in, explicit state out, energy metrics attached, damping kept separate, and no hidden framework dependency.
 
- ---------------------------
+## Verification State
 
+The current verification pass covered the test suite, static checks, import compilation, and runnable examples.
 
-  - linoss_scan(...) runs the step repeatedly over an input sequence and returns full Y, Z, and per-
-    step metrics. This is the sequence-level wrapper.
+```text
+uv run --extra probabilistic pytest tests -q
+142 passed
 
-    An input sequence is a list of outside pushes over time.
+uv run ruff check src tests
+All checks passed
 
-  If linoss_step(...) is one moment:
+uv run python -m compileall -q src tests
+passed
+```
 
-  what happens in the next 0.1 seconds?
+Examples `01` through `08` were also run successfully.
 
-  then linoss_scan(...) is many moments in a row:
+That does not turn the package into a production-stable system. It is still public alpha, as stated in [`README.md`](README.md) and [`CLAIMS.md`](CLAIMS.md). What it does mean is narrower and more useful:
 
-  what happens over the next 100 moments?
-
-  Example: attention over time.
-
-  Each item in the input sequence could be a cue, interruption, task prompt, or stimulus:
-
-  import numpy as np
-  from linoss_dynamics import linoss_scan
-
-  U = np.array([
-      [0.0],  # no stimulus
-      [0.0],  # no stimulus
-      [1.0],  # notification arrives
-      [0.5],  # weaker follow-up cue
-      [0.0],  # no stimulus
-      [0.0],  # no stimulus
-  ])
-
-  Here, U is the input sequence.
-
-  Then:
-
-  A = np.array([4.0])
-
-  Y, Z, metrics = linoss_scan(U, A, dt=0.1)
-
-  means:
-
-  “Start the oscillator, apply these outside inputs one after another, and give me the full history.”
-
-  The outputs:
-
-  - Y = all positions / activation levels over time
-  - Z = all velocities / momentum values over time
-  - metrics = energy and mode info for each step
-
-  In a memory example:
-
-  U[0] = no cue
-  U[1] = no cue
-  U[2] = memory cue appears
-  U[3] = related cue appears
-  U[4] = no cue
-  U[5] = no cue
-
-  So linoss_scan(...) lets you ask:
-
-  “How does the memory trace evolve across a whole stream of cues, not just one instant?”
-
-  
-• A real-world example: daily symptom tracking after caffeine.
-
-  Say you want to model someone’s anxiety/arousal through the morning.
-
-  The “input sequence” is what happens at each time step:
-
-  8:00  no caffeine
-  8:15  coffee
-  8:30  coffee still affecting system
-  8:45  no new caffeine
-  9:00  stressful email
-  9:15  no new stimulus
-  9:30  breathing exercise
-  9:45  no new stimulus
-
-  In linoss_scan(...), that becomes a sequence of outside pushes:
-
-  import numpy as np
-  from linoss_dynamics import linoss_scan
-
-  U = np.array([
-      [0.0],   # 8:00 no stimulus
-      [1.0],   # 8:15 coffee
-      [0.7],   # 8:30 lingering caffeine effect
-      [0.0],   # 8:45 no new stimulus
-      [1.2],   # 9:00 stressful email
-      [0.0],   # 9:15 no new stimulus
-      [-0.8],  # 9:30 calming intervention
-      [0.0],   # 9:45 no new stimulus
-  ])
-
-  A = np.array([2.0])
-
-  Y, Z, metrics = linoss_scan(U, A, dt=0.25)
-
-  What this means in reality:
-
-  - U is the timeline of outside events.
-  - Y is the modeled arousal level at each time point.
-  - Z is whether arousal is rising or falling.
-  - metrics tells you whether the system is gaining or losing energy at each step.
-
-  So instead of asking:
-
-  “Where is arousal after one coffee?”
-
-  you ask:
-
-  “How does arousal evolve across coffee, a stressful email, and a calming intervention over the whole
-  morning?”
-
-
-
- 
- -----------------------
-
-
-  - energy(...), delta_energy(...), and convergence_window(...) expose diagnostics: how much energy the
-    oscillator has, whether energy changed, and whether recent changes look settled.
-  - _state_vectors(...), _diagonal_vector(...), _forcing_vector(...), and _normalize_mode(...) are
-    internal contract enforcers. They normalize inputs, reject bad shapes, resolve forcing, and keep
-    mode names consistent.
-
-  Design Decisions That Stand Out
-
-  The strongest design decision is the A / G boundary. A means stiffness/frequency; G means damping/
-  forgetting. That is exactly aligned with the updated AGENTS.md instruction to preserve this boundary
-  and explain what this package does specifically relative to LinOSS.
-
-  The second major decision is no stateful model class. Everything is explicit: arrays in, arrays and
-  metrics out. That makes the code easier to test, replay, port, and embed in host systems.
-
-  The third is dependency discipline. The core solver is NumPy-only and does not import host
-  frameworks, agent runtimes, graph databases, event buses, JAX, or Discretax. That matches docs/
-  architecture.md:1.
-
-  The fourth is observability through metrics. Each step returns energy before/after, signed energy
-  delta, mode, and damping mode. That gives developers and cognition-oriented readers a concrete way to
-  inspect whether the state is ringing, dissipating, or settling.
-
-  Relation to LinOSS: this is not “the LinOSS implementation” and should not be described as inventing
-  LinOSS or D-LinOSS. It is a NumPy runtime implementation of LinOSS-style oscillator stepping with
-  explicit damping support.
-
+the documented runtime surface now matches the behavior covered by tests, and the package fails earlier when callers pass physically or numerically invalid inputs.

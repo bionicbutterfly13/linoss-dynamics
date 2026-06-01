@@ -30,7 +30,7 @@ except ImportError:  # pragma: no cover
 
 from .discretize import oscillator_mats
 from .filters import kalman_filter, rts_smoother
-from .solver import LinOSSError
+from .solver import InvalidShapeError, LinOSSError
 
 __all__ = ["fit_oscillator_mle"]
 
@@ -97,7 +97,9 @@ def fit_oscillator_mle(
 
     Raises:
         LinOSSError: If SciPy is not installed.
-        ValueError: If ``dt`` is not positive.
+        InvalidShapeError: If ``u`` length or ``init`` shape is invalid.
+        ValueError: If ``y`` is empty or non-finite, ``dt`` is not positive,
+            or ``init`` contains non-positive/non-finite values.
 
     Example:
         >>> import numpy as np
@@ -110,11 +112,16 @@ def fit_oscillator_mle(
     """
     _require_scipy()
 
-    if dt <= 0:
-        raise ValueError(f"'dt' must be positive, got {dt!r}")
+    dt_f = float(dt)
+    if not np.isfinite(dt_f) or dt_f <= 0.0:
+        raise ValueError(f"'dt' must be finite and positive, got {dt!r}")
 
     y_arr = np.asarray(y, dtype=float).reshape(-1)
     T = y_arr.size
+    if T == 0:
+        raise ValueError("'y' must contain at least one observation")
+    if not np.all(np.isfinite(y_arr)):
+        raise ValueError("'y' must contain only finite observations")
 
     # Centre observations — the SSM assumes zero mean.
     y_mean = float(np.mean(y_arr))
@@ -125,11 +132,23 @@ def fit_oscillator_mle(
         u_arr = np.zeros(T)
     else:
         u_arr = np.asarray(u, dtype=float).reshape(-1)
+        if u_arr.size != T:
+            raise InvalidShapeError(
+                f"u must have length {T} to match y, got length {u_arr.size}"
+            )
 
     # Initial guess in natural space, then log-transform.
     if init is None:
         init = (0.10, 2.0, 0.40, 0.30)
-    theta0 = np.log(np.asarray(init, dtype=float))
+    init_arr = np.asarray(init, dtype=float)
+    if init_arr.shape != (4,):
+        raise InvalidShapeError(
+            f"init must be a 4-tuple (beta, omega, sigma_proc, sigma_obs), "
+            f"got shape {init_arr.shape!r}"
+        )
+    if not np.all(np.isfinite(init_arr)) or np.any(init_arr <= 0.0):
+        raise ValueError("init parameters must be finite and strictly positive")
+    theta0 = np.log(init_arr)
 
     # ------------------------------------------------------------------ #
     # Objective: negative log-likelihood in log-parameter space           #
@@ -138,7 +157,7 @@ def fit_oscillator_mle(
     def objective(theta: np.ndarray) -> float:
         beta, omega, sigma_proc, sigma_obs = np.exp(theta)
         try:
-            Ad, Qd, Bd = oscillator_mats(beta, omega, sigma_proc, dt)
+            Ad, Qd, Bd = oscillator_mats(beta, omega, sigma_proc, dt_f)
             H = np.array([[1.0, 0.0]])
             R = np.array([[sigma_obs**2]])
             # Regularise Qd for numerical stability before Lyapunov solve.
@@ -165,7 +184,7 @@ def fit_oscillator_mle(
     # Final run with fitted parameters                                    #
     # ------------------------------------------------------------------ #
 
-    Ad, Qd, Bd = oscillator_mats(beta, omega, sigma_proc, dt)
+    Ad, Qd, Bd = oscillator_mats(beta, omega, sigma_proc, dt_f)
     H = np.array([[1.0, 0.0]])
     R = np.array([[sigma_obs**2]])
     P0 = solve_discrete_lyapunov(Ad, Qd + 1e-10 * np.eye(2))  # type: ignore[misc]

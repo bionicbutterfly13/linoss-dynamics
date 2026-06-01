@@ -11,6 +11,7 @@ import pytest
 
 scipy = pytest.importorskip("scipy")  # noqa: F841 — skips module if scipy absent
 
+from linoss_dynamics.solver import InvalidDampingError  # noqa: E402 — must come after importorskip
 from linoss_dynamics.discretize import (  # noqa: E402 — must come after importorskip
     discretize_control,
     discretize_lti_with_noise,
@@ -115,6 +116,35 @@ def test_oscillator_mats_damped():
 # ---------------------------------------------------------------------------
 # oscillator_mats — positive semi-definite noise covariance
 # ---------------------------------------------------------------------------
+
+
+def test_discretize_rejects_negative_qc():
+    with pytest.raises(ValueError, match="positive semi-definite"):
+        discretize_lti_with_noise(
+            np.array([[0.0]]), np.array([[1.0]]), np.array([[-1.0]]), dt=0.1
+        )
+
+
+def test_discretize_rejects_asymmetric_qc():
+    with pytest.raises(ValueError, match="symmetric"):
+        discretize_lti_with_noise(
+            np.eye(2), np.eye(2), np.array([[1.0, 0.5], [0.0, 1.0]]), dt=0.1
+        )
+
+
+def test_oscillator_mats_rejects_negative_beta():
+    with pytest.raises(InvalidDampingError, match="non-negative"):
+        oscillator_mats(beta=-0.1, omega=1.0, sigma_proc=0.1, dt=0.1)
+
+
+def test_oscillator_mats_rejects_nonpositive_omega():
+    with pytest.raises(ValueError, match="positive"):
+        oscillator_mats(beta=0.1, omega=0.0, sigma_proc=0.1, dt=0.1)
+
+
+def test_oscillator_mats_rejects_negative_sigma_proc():
+    with pytest.raises(ValueError, match="non-negative"):
+        oscillator_mats(beta=0.1, omega=1.0, sigma_proc=-0.1, dt=0.1)
 
 
 def test_qd_is_psd():

@@ -5,6 +5,7 @@ import pytest
 
 from linoss_dynamics import (
     InvalidDampingError,
+    LinOSSError,
     convergence_window,
     damped_linoss_step,
     linoss_step,
@@ -106,6 +107,31 @@ def test_negative_damping_rejected():
             G=np.array([-0.1]),
             dt=0.1,
         )
+
+
+def test_nonfinite_state_rejected():
+    with pytest.raises(LinOSSError, match="finite"):
+        linoss_step(np.array([np.nan]), np.array([0.0]), np.array([1.0]), dt=0.1)
+
+
+def test_nonfinite_a_rejected():
+    with pytest.raises(LinOSSError, match="finite"):
+        linoss_step(np.array([1.0]), np.array([0.0]), np.array([np.inf]), dt=0.1)
+
+
+def test_nonfinite_forcing_rejected():
+    with pytest.raises(LinOSSError, match="finite"):
+        linoss_step(np.array([1.0]), np.array([0.0]), np.array([1.0]), dt=0.1, u=np.nan)
+
+
+def test_nonfinite_damping_rejected():
+    with pytest.raises(LinOSSError, match="finite"):
+        damped_linoss_step(np.array([1.0]), np.array([0.0]), np.array([1.0]), np.nan, dt=0.1)
+
+
+def test_nonfinite_dt_rejected():
+    with pytest.raises(LinOSSError, match="dt must be finite"):
+        linoss_step(np.array([1.0]), np.array([0.0]), np.array([1.0]), dt=np.nan)
 
 
 def test_convergence_window_uses_recent_absolute_deltas():

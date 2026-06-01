@@ -17,7 +17,7 @@ import numpy as np
 import pytest
 
 from linoss_dynamics.continuous import damped_oscillator_closed_form
-from linoss_dynamics.solver import InvalidDampingError, InvalidShapeError
+from linoss_dynamics.solver import InvalidDampingError, InvalidShapeError, LinOSSError
 
 
 # ---------------------------------------------------------------------------
@@ -182,6 +182,18 @@ def test_overdamped_decays_to_zero():
     y_late, z_late = damped_oscillator_closed_form(y0, z0, omega=omega, gamma=gamma, dt=200.0)
     assert np.abs(y_late[0]) < 1e-8
     assert np.abs(z_late[0]) < 1e-8
+
+
+def test_strong_overdamped_remains_finite():
+    """Strong valid damping must not overflow into NaN in the overdamped branch."""
+    y1, z1 = damped_oscillator_closed_form(
+        np.array([1.0]), np.array([0.0]), omega=1.0, gamma=1000.0, dt=1.0
+    )
+
+    assert np.all(np.isfinite(y1))
+    assert np.all(np.isfinite(z1))
+    assert 0.0 < y1[0] < 1.0
+    assert z1[0] < 0.0
 
 
 def test_overdamped_slower_than_critically_damped():
@@ -436,6 +448,14 @@ def test_error_on_dt_zero():
         damped_oscillator_closed_form(np.array([1.0]), np.array([0.0]), omega=1.0, gamma=0.1, dt=0.0)
 
 
+def test_error_on_dt_nan():
+    """NaN dt must raise ValueError instead of propagating NaNs."""
+    with pytest.raises(ValueError, match="finite"):
+        damped_oscillator_closed_form(
+            np.array([1.0]), np.array([0.0]), omega=1.0, gamma=0.1, dt=np.nan
+        )
+
+
 def test_error_on_dt_negative():
     """Negative dt must raise ValueError."""
     with pytest.raises(ValueError, match="dt must be strictly positive"):
@@ -449,6 +469,14 @@ def test_error_on_negative_gamma():
     with pytest.raises(InvalidDampingError):
         damped_oscillator_closed_form(
             np.array([1.0]), np.array([0.0]), omega=2.0, gamma=-0.1, dt=0.1
+        )
+
+
+def test_error_on_nan_omega():
+    """NaN omega must raise LinOSSError instead of propagating NaNs."""
+    with pytest.raises(LinOSSError, match="finite"):
+        damped_oscillator_closed_form(
+            np.array([1.0]), np.array([0.0]), omega=np.nan, gamma=0.1, dt=0.1
         )
 
 

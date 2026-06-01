@@ -19,7 +19,7 @@ except ImportError:  # pragma: no cover
     _HAS_SCIPY = False
     expm = None  # type: ignore[assignment]
 
-from .solver import InvalidShapeError, LinOSSError
+from .solver import InvalidDampingError, InvalidShapeError, LinOSSError
 
 __all__ = [
     "discretize_lti_with_noise",
@@ -46,6 +46,28 @@ def _check_square(name: str, arr: np.ndarray) -> int:
             f"{name!r} must be a square 2-D matrix, got shape {arr.shape!r}"
         )
     return arr.shape[0]
+
+
+def _as_positive_float(name: str, value: float, *, allow_zero: bool = False) -> float:
+    value_f = float(value)
+    if not np.isfinite(value_f):
+        raise ValueError(f"{name!r} must be finite, got {value!r}")
+    if allow_zero:
+        if value_f < 0.0:
+            raise ValueError(f"{name!r} must be non-negative, got {value!r}")
+    elif value_f <= 0.0:
+        raise ValueError(f"{name!r} must be positive, got {value!r}")
+    return value_f
+
+
+def _check_symmetric_psd(name: str, arr: np.ndarray) -> None:
+    if not np.allclose(arr, arr.T, rtol=1e-10, atol=1e-12):
+        raise ValueError(f"{name!r} must be symmetric positive semi-definite")
+    min_eig = float(np.linalg.eigvalsh(arr).min())
+    if min_eig < -1e-10:
+        raise ValueError(
+            f"{name!r} must be positive semi-definite; minimum eigenvalue is {min_eig!r}"
+        )
 
 
 def discretize_lti_with_noise(
@@ -83,7 +105,7 @@ def discretize_lti_with_noise(
         LinOSSError: If SciPy is not installed.
         InvalidShapeError: If ``A_c`` is not square, or if the shapes of ``L``
             and ``Qc`` are incompatible.
-        ValueError: If ``dt`` is not positive.
+        ValueError: If ``dt`` is not positive or ``Qc`` is not symmetric positive semi-definite.
 
     Example:
         >>> import numpy as np
@@ -112,9 +134,9 @@ def discretize_lti_with_noise(
         raise InvalidShapeError(
             f"'Qc' must have shape (q, q)=({q}, {q}), got {Qc.shape!r}"
         )
+    _check_symmetric_psd("Qc", Qc)
 
-    if dt <= 0:
-        raise ValueError(f"'dt' must be positive, got {dt!r}")
+    dt_f = _as_positive_float("dt", dt)
 
     zeros_nn = np.zeros((n, n))
     M = np.block(
@@ -122,7 +144,7 @@ def discretize_lti_with_noise(
             [A_c, L @ Qc @ L.T],
             [zeros_nn, -A_c.T],
         ]
-    ) * dt
+    ) * dt_f
 
     Phi = expm(M)  # type: ignore[misc]
     Ad = Phi[:n, :n]
@@ -184,15 +206,14 @@ def discretize_control(
         )
     m = B.shape[1]
 
-    if dt <= 0:
-        raise ValueError(f"'dt' must be positive, got {dt!r}")
+    dt_f = _as_positive_float("dt", dt)
 
     M = np.block(
         [
             [A_c, B],
             [np.zeros((m, n + m))],
         ]
-    ) * dt
+    ) * dt_f
 
     Phi = expm(M)  # type: ignore[misc]
     Ad = Phi[:n, :n]
@@ -235,7 +256,9 @@ def oscillator_mats(
 
     Raises:
         LinOSSError: If SciPy is not installed.
-        ValueError: If ``dt`` is not positive.
+        InvalidDampingError: If ``beta`` is negative.
+        ValueError: If ``omega`` is not positive, ``sigma_proc`` is negative,
+            ``dt`` is not positive, or ``kappa`` is not finite.
 
     Example:
         >>> import numpy as np
@@ -243,17 +266,27 @@ def oscillator_mats(
         >>> Ad.shape, Qd.shape, Bd.shape
         ((2, 2), (2, 2), (2, 1))
     """
+    beta_f = float(beta)
+    if not np.isfinite(beta_f) or beta_f < 0.0:
+        raise InvalidDampingError(f"'beta' must be finite and non-negative, got {beta!r}")
+    omega_f = _as_positive_float("omega", omega)
+    sigma_proc_f = _as_positive_float("sigma_proc", sigma_proc, allow_zero=True)
+    dt_f = _as_positive_float("dt", dt)
+    kappa_f = float(kappa)
+    if not np.isfinite(kappa_f):
+        raise ValueError(f"'kappa' must be finite, got {kappa!r}")
+
     A_c = np.array(
         [
             [0.0, 1.0],
-            [-(omega**2), -2.0 * beta],
+            [-(omega_f**2), -2.0 * beta_f],
         ]
     )
     L = np.array([[0.0], [1.0]])
-    Qc = np.array([[sigma_proc**2]])
-    B = np.array([[0.0], [kappa]])
+    Qc = np.array([[sigma_proc_f**2]])
+    B = np.array([[0.0], [kappa_f]])
 
-    Ad, Qd = discretize_lti_with_noise(A_c, L, Qc, dt)
-    _, Bd = discretize_control(A_c, B, dt)
+    Ad, Qd = discretize_lti_with_noise(A_c, L, Qc, dt_f)
+    _, Bd = discretize_control(A_c, B, dt_f)
 
     return Ad, Qd, Bd
