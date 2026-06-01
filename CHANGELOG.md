@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+## [0.2.1] — 2026-06-01
+
+### Added
+- Benchmark harness and benchmark plan covering correctness, numerical dynamics, probabilistic helpers, performance, and public-surface checks.
+
 ### Fixed
 - Hardened validation for damping, oscillator parameters, process-noise covariance, and MLE inputs.
 - Avoided overflow/NaN in strongly overdamped closed-form oscillator steps.

@@ -17,6 +17,7 @@ python -m ruff check src tests
 python -m pytest tests -v --tb=short
 python -m compileall -q src tests
 python -m pip install --dry-run .
+uv run --extra probabilistic python benchmarks/run_benchmarks.py --full --json benchmark-results/release.json
 ```
 
 - [ ] Confirm GitHub Actions CI is green on the release commit.

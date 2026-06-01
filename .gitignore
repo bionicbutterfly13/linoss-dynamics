@@ -14,3 +14,6 @@ venv/
 
 # Local Serena MCP project state
 .serena/
+
+# Benchmark reports
+benchmark-results/
