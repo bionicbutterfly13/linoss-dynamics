@@ -18,16 +18,34 @@ from linoss_dynamics import (
 SECTION = "correctness"
 
 
+# Reference implementations below are deliberately INDEPENDENT of the solver's
+# closed-form (Schur-complement) expressions: the implicit schemes are stated
+# as the raw 2x2 linear systems the discretization defines and solved
+# per-component with np.linalg.solve, and IMEX is stated as its one-shot
+# transition matrix. A transcription error in the solver's algebra therefore
+# cannot cancel out here, which the previous verbatim formula copies allowed.
+
+
 def _implicit_formula(y: np.ndarray, z: np.ndarray, a: np.ndarray, u: np.ndarray, dt: float):
-    schur = 1.0 / (1.0 + dt**2 * a)
-    z_next = schur * z - dt * a * schur * y + dt * schur * u
-    y_next = schur * y + dt * schur * z + dt**2 * schur * u
+    # Implicit scheme: z' = z - dt*a*y' + dt*u ; y' = y + dt*z'
+    y_next = np.empty_like(y)
+    z_next = np.empty_like(z)
+    for i in range(y.size):
+        m = np.array([[1.0, dt * a[i]], [-dt, 1.0]])
+        rhs = np.array([z[i] + dt * u[i], y[i]])
+        z_next[i], y_next[i] = np.linalg.solve(m, rhs)
     return y_next, z_next
 
 
 def _imex_formula(y: np.ndarray, z: np.ndarray, a: np.ndarray, u: np.ndarray, dt: float):
-    z_next = z - dt * a * y + dt * u
-    y_next = y + dt * z_next
+    # Symplectic-Euler transition matrix acting on [y; z] plus forcing.
+    y_next = np.empty_like(y)
+    z_next = np.empty_like(z)
+    for i in range(y.size):
+        m = np.array([[1.0 - dt**2 * a[i], dt], [-dt * a[i], 1.0]])
+        y_next[i], z_next[i] = m @ np.array([y[i], z[i]]) + np.array(
+            [dt**2 * u[i], dt * u[i]]
+        )
     return y_next, z_next
 
 
@@ -39,9 +57,13 @@ def _damped_implicit_formula(
     u: np.ndarray,
     dt: float,
 ):
-    denom = 1.0 + dt * g + dt**2 * a
-    z_next = (z - dt * a * y + dt * u) / denom
-    y_next = y + dt * z_next
+    # Damped implicit scheme: z' = z + dt*(-a*y' - g*z' + u) ; y' = y + dt*z'
+    y_next = np.empty_like(y)
+    z_next = np.empty_like(z)
+    for i in range(y.size):
+        m = np.array([[1.0 + dt * g[i], dt * a[i]], [-dt, 1.0]])
+        rhs = np.array([z[i] + dt * u[i], y[i]])
+        z_next[i], y_next[i] = np.linalg.solve(m, rhs)
     return y_next, z_next
 
 
@@ -53,9 +75,14 @@ def _damped_imex_formula(
     u: np.ndarray,
     dt: float,
 ):
-    denom = 1.0 + dt * g
-    z_next = (z - dt * a * y + dt * u) / denom
-    y_next = y + dt * z_next
+    # Damped IMEX: stiffness explicit, damping implicit:
+    # z' = z + dt*(-a*y - g*z' + u) ; y' = y + dt*z'
+    y_next = np.empty_like(y)
+    z_next = np.empty_like(z)
+    for i in range(y.size):
+        m = np.array([[1.0 + dt * g[i], 0.0], [-dt, 1.0]])
+        rhs = np.array([z[i] - dt * a[i] * y[i] + dt * u[i], y[i]])
+        z_next[i], y_next[i] = np.linalg.solve(m, rhs)
     return y_next, z_next
 
 

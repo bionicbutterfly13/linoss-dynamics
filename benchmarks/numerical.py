@@ -5,7 +5,7 @@ from __future__ import annotations
 import numpy as np
 
 from benchmarks.common import SkipBenchmark, assert_close, assert_finite, run_case
-from linoss_dynamics import damped_oscillator_closed_form, energy, is_stable
+from linoss_dynamics import damped_oscillator_closed_form, energy, is_stable, linoss_step
 
 SECTION = "numerical"
 
@@ -14,7 +14,10 @@ def _osc_energy(y: np.ndarray, z: np.ndarray, omega: float) -> float:
     return float(0.5 * np.sum((omega**2) * y**2 + z**2))
 
 
-def _case_undamped_energy_conservation() -> dict[str, float]:
+def _case_closed_form_undamped_energy_drift() -> dict[str, float]:
+    # Measures the CLOSED-FORM stepper (an exact rotation at gamma=0), which
+    # conserves energy to round-off by construction. It says nothing about
+    # the IM/IMEX discrete steppers — see the two solver energy cases below.
     omega = 1.7
     y = np.array([1.0])
     z = np.array([0.2])
@@ -25,6 +28,44 @@ def _case_undamped_energy_conservation() -> dict[str, float]:
     if drift > 1e-10:
         raise AssertionError(f"relative energy drift {drift:.3g} exceeds 1e-10")
     return {"relative_energy_drift": drift}
+
+
+def _case_implicit_energy_dissipates() -> dict[str, float]:
+    # The IM update matrix contracts (|det| = 1/(1+dt^2 A) < 1), so unforced
+    # implicit stepping must monotonically drain energy.
+    a = np.array([1.0])
+    y = np.array([1.0])
+    z = np.array([0.0])
+    initial = energy(y, z, a)
+    previous = initial
+    for _ in range(2000):
+        y, z, _ = linoss_step(y, z, a, dt=0.01, mode="implicit")
+        current = energy(y, z, a)
+        if current > previous + 1e-15:
+            raise AssertionError("implicit step increased energy")
+        previous = current
+    final = energy(y, z, a)
+    if not final < initial:
+        raise AssertionError("implicit stepping did not dissipate energy")
+    return {"initial_energy": initial, "final_energy": final}
+
+
+def _case_imex_energy_bounded() -> dict[str, float]:
+    # IMEX (symplectic Euler) is area-preserving: unforced energy oscillates
+    # but stays bounded near the initial value instead of drifting away.
+    a = np.array([1.0])
+    y = np.array([1.0])
+    z = np.array([0.0])
+    initial = energy(y, z, a)
+    max_rel_dev = 0.0
+    for _ in range(5000):
+        y, z, _ = linoss_step(y, z, a, dt=0.01, mode="implicit_explicit")
+        max_rel_dev = max(max_rel_dev, abs(energy(y, z, a) - initial) / initial)
+    if max_rel_dev > 0.02:
+        raise AssertionError(
+            f"IMEX relative energy deviation {max_rel_dev:.3g} exceeds 2%"
+        )
+    return {"max_relative_energy_deviation": max_rel_dev}
 
 
 def _case_damped_decay() -> dict[str, float]:
@@ -113,7 +154,9 @@ def _case_energy_helper_consistency() -> dict[str, float]:
 
 def run() -> list:
     cases = [
-        ("undamped_energy_conservation", _case_undamped_energy_conservation),
+        ("closed_form_undamped_energy_drift", _case_closed_form_undamped_energy_drift),
+        ("implicit_energy_dissipates", _case_implicit_energy_dissipates),
+        ("imex_energy_bounded", _case_imex_energy_bounded),
         ("damped_decay", _case_damped_decay),
         ("critical_damping_no_crossing", _case_critical_damping_no_crossing),
         ("strong_overdamping_finite", _case_strong_overdamping_finite),
