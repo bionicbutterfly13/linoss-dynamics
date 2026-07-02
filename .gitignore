@@ -17,3 +17,6 @@ venv/
 
 # Benchmark reports
 benchmark-results/
+
+# Pre-filing patent disclosure notes — keep local, never publish
+INVENTION_CANDIDATES.md
