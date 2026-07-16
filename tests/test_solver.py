@@ -301,3 +301,52 @@ def test_linoss_scan_2d_input_with_B_matrix():
 
     np.testing.assert_allclose(Y_scan, Y_ref)
     np.testing.assert_allclose(Z_scan, Z_ref)
+
+
+@pytest.mark.parametrize("step", [linoss_step, damped_linoss_step])
+@pytest.mark.parametrize("dt", [0.0, -0.1, np.nan, np.inf])
+def test_step_rejects_nonpositive_or_nonfinite_dt(step, dt):
+    kwargs = {"y": [1.0], "z": [0.0], "A": [1.0], "dt": dt}
+    if step is damped_linoss_step:
+        kwargs["G"] = [0.1]
+
+    with pytest.raises(LinOSSError, match="dt must be finite and positive"):
+        step(**kwargs)
+
+
+def test_step_rejects_matrix_state_instead_of_flattening():
+    with pytest.raises(InvalidShapeError, match="scalar or 1-D"):
+        linoss_step(np.eye(2), np.zeros((2, 2)), A=1.0, dt=0.1)
+
+
+def test_empty_scan_still_validates_initial_state():
+    with pytest.raises(LinOSSError, match="y must contain only finite values"):
+        linoss_scan(np.empty((0, 1)), A=[1.0], dt=0.1, y0=[np.nan])
+
+
+def test_empty_scan_still_validates_damping():
+    with pytest.raises(InvalidDampingError, match="non-negative"):
+        linoss_scan(np.empty((0, 1)), A=[1.0], dt=0.1, G=[-0.1])
+
+
+def test_empty_scan_still_validates_dt_and_mode():
+    with pytest.raises(LinOSSError, match="dt must be finite and positive"):
+        linoss_scan(np.empty((0, 1)), A=[1.0], dt=-0.1)
+
+    with pytest.raises(LinOSSError, match="Unsupported LinOSS mode"):
+        linoss_scan(np.empty((0, 1)), A=[1.0], dt=0.1, mode="bogus")
+
+
+def test_empty_scan_infers_diagonal_matrix_dimension_without_flattening():
+    Y, Z, metrics = linoss_scan(
+        np.empty((0, 2)), A=np.diag([1.0, 2.0]), dt=0.1
+    )
+
+    assert Y.shape == (1, 2)
+    assert Z.shape == (1, 2)
+    assert metrics == []
+
+
+def test_nonfinite_input_sequence_is_rejected_before_iteration():
+    with pytest.raises(LinOSSError, match="U must contain only finite values"):
+        linoss_scan(np.array([[np.nan]]), A=[1.0], dt=0.1)

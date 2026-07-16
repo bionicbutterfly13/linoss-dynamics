@@ -42,7 +42,7 @@ The package core must not depend on:
 Host applications should depend on this package through normal Python package
 installation and keep host-specific adapters outside the package core.
 
-## Module Map (v0.2.0)
+## Module Map (v0.2.1)
 
 | Layer | Files | Responsibility |
 | --- | --- | --- |
@@ -53,6 +53,20 @@ installation and keep host-specific adapters outside the package core.
 | Discretize | `src/linoss_dynamics/discretize.py` | van Loan matrix-exponential discretization; ZOH control input discretization. Gated behind scipy. |
 | Filters | `src/linoss_dynamics/filters.py` | Linear-Gaussian Kalman filter and RTS smoother. |
 | Fit | `src/linoss_dynamics/fit.py` | MLE parameter recovery for damped oscillator SSMs. Gated behind scipy. |
+
+## Validation boundary
+
+The public boundary rejects non-finite numeric inputs, non-positive timesteps,
+matrix-shaped oscillator state, invalid covariance matrices, and failed MLE
+optimization. `linoss_scan` validates state and parameters before iterating, so
+an empty input sequence cannot bypass the same contract. The continuous solver
+uses scale-aware underdamped/critical/overdamped classification and checks that
+the computed transition remains finite.
+
+The Kalman filter consumes `y[t]` as an observation of `x[t]`, records that
+filtered state, and only then predicts `x[t+1]`. Covariance updates use Joseph
+form to preserve symmetry and positive-semidefinite behavior under floating
+point arithmetic.
 
 ## Lineage
 

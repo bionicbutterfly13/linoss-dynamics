@@ -546,3 +546,63 @@ def test_near_critically_damped_continuous():
 
     assert not np.any(np.isnan(y_u)), "Near-underdamped boundary produced NaN"
     assert not np.any(np.isnan(y_o)), "Near-overdamped boundary produced NaN"
+
+
+def test_low_frequency_is_not_misclassified_as_critical():
+    """Regime selection must be relative to omega, not an absolute squared tolerance."""
+    omega = 1e-8
+    dt = 1e8
+
+    y1, z1 = damped_oscillator_closed_form(
+        np.array([1.0]), np.array([0.0]), omega=omega, gamma=0.0, dt=dt
+    )
+
+    np.testing.assert_allclose(y1, [np.cos(1.0)], rtol=1e-14, atol=0.0)
+    np.testing.assert_allclose(z1, [-omega * np.sin(1.0)], rtol=1e-14, atol=0.0)
+
+
+def test_extreme_finite_critical_parameters_remain_defined():
+    """Finite critical parameters must not leave uninitialized regime outputs."""
+    omega = 1e308
+    dt = 1e-308
+
+    y1, z1 = damped_oscillator_closed_form(
+        np.array([1.0]), np.array([0.0]), omega=omega, gamma=omega, dt=dt
+    )
+
+    np.testing.assert_allclose(y1, [2.0 / np.e], rtol=1e-14)
+    np.testing.assert_allclose(z1, [-omega / np.e], rtol=1e-14)
+
+
+def test_nonfinite_forcing_is_rejected():
+    with pytest.raises(LinOSSError, match="forcing must be finite"):
+        damped_oscillator_closed_form(
+            np.array([0.0]),
+            np.array([0.0]),
+            omega=1.0,
+            gamma=0.1,
+            dt=0.1,
+            forcing=np.nan,
+        )
+
+
+def test_tiny_frequency_forcing_uses_finite_zero_stiffness_limit():
+    """A representable forcing response must not divide by underflowed omega squared."""
+    y1, z1 = damped_oscillator_closed_form(
+        np.array([0.0]),
+        np.array([0.0]),
+        omega=1e-200,
+        gamma=0.0,
+        dt=1.0,
+        forcing=1.0,
+    )
+
+    np.testing.assert_allclose(y1, [0.5], rtol=1e-14)
+    np.testing.assert_allclose(z1, [1.0], rtol=1e-14)
+
+
+def test_matrix_state_is_rejected_instead_of_flattened():
+    with pytest.raises(InvalidShapeError, match="scalar or 1-D"):
+        damped_oscillator_closed_form(
+            np.eye(2), np.zeros((2, 2)), omega=1.0, gamma=0.1, dt=0.1
+        )

@@ -44,6 +44,26 @@ def _symmetrize(P: np.ndarray) -> np.ndarray:
     return 0.5 * (P + P.T)
 
 
+def _require_finite(name: str, arr: np.ndarray) -> None:
+    if not np.all(np.isfinite(arr)):
+        raise LinOSSError(f"{name} must contain only finite values")
+
+
+def _require_symmetric_psd(name: str, arr: np.ndarray) -> None:
+    _require_finite(name, arr)
+    if not np.allclose(arr, arr.T, rtol=1e-10, atol=1e-12):
+        raise LinOSSError(f"{name} must be symmetric positive semi-definite")
+    try:
+        min_eig = float(np.linalg.eigvalsh(arr).min())
+    except np.linalg.LinAlgError as exc:
+        raise LinOSSError(f"{name} eigenvalue validation failed") from exc
+    scale = max(1.0, float(np.max(np.abs(arr))))
+    if min_eig < -1e-10 * scale:
+        raise LinOSSError(
+            f"{name} must be positive semi-definite; minimum eigenvalue is {min_eig!r}"
+        )
+
+
 # ---------------------------------------------------------------------------
 # Kalman filter
 # ---------------------------------------------------------------------------
@@ -104,7 +124,11 @@ def kalman_filter(
         >>> filt["m_f"].shape
         (50, 1)
     """
-    y_arr = np.asarray(y, dtype=float).reshape(-1)
+    y_arr = np.asarray(y, dtype=float)
+    if y_arr.ndim > 1:
+        raise InvalidShapeError(f"y must be scalar or 1-D, got shape {y_arr.shape!r}")
+    y_arr = y_arr.reshape(-1)
+    _require_finite("y", y_arr)
     T = y_arr.size
 
     Ad = np.asarray(Ad, dtype=float)
@@ -116,6 +140,7 @@ def kalman_filter(
     if Ad.ndim != 2 or Ad.shape[0] != Ad.shape[1]:
         raise InvalidShapeError(f"Ad must be a square 2-D matrix, got shape {Ad.shape!r}")
     n = Ad.shape[0]
+    _require_finite("Ad", Ad)
 
     _require_shape("Qd", Qd, (n, n))
     if H.ndim != 2 or H.shape[0] != 1 or H.shape[1] != n:
@@ -123,19 +148,27 @@ def kalman_filter(
             f"H must have shape (1, {n}), got {H.shape!r}"
         )
     _require_shape("R", R, (1, 1))
+    _require_symmetric_psd("Qd", Qd)
+    _require_finite("H", H)
+    _require_symmetric_psd("R", R)
 
     # --- defaults ---
     if m0 is None:
         m0 = np.zeros(n)
     else:
-        m0 = np.asarray(m0, dtype=float).reshape(-1)
+        m0 = np.asarray(m0, dtype=float)
+        if m0.ndim > 1:
+            raise InvalidShapeError(f"m0 must be scalar or 1-D, got shape {m0.shape!r}")
+        m0 = m0.reshape(-1)
         _require_shape("m0", m0, (n,))
+    _require_finite("m0", m0)
 
     if P0 is None:
         P0 = np.eye(n)
     else:
         P0 = np.asarray(P0, dtype=float)
         _require_shape("P0", P0, (n, n))
+    _require_symmetric_psd("P0", P0)
 
     # --- control input handling ---
     has_control = Bd is not None or u is not None
@@ -147,6 +180,7 @@ def kalman_filter(
             raise InvalidShapeError(
                 f"Bd must have shape (n={n}, p), got {Bd_arr.shape!r}"
             )
+        _require_finite("Bd", Bd_arr)
         p = Bd_arr.shape[1]
         u_arr = np.asarray(u, dtype=float)
         if u_arr.ndim == 1:
@@ -162,6 +196,7 @@ def kalman_filter(
             raise InvalidShapeError(
                 f"u must have shape ({T}, {p}), got {u_arr.shape!r}"
             )
+        _require_finite("u", u_arr)
     else:
         Bd_arr = None
         u_arr = None
@@ -176,13 +211,13 @@ def kalman_filter(
     m = m0.copy()
     P = P0.copy()
 
+    identity = np.eye(n)
+
     for t in range(T):
-        # Predict
-        m_pred = Ad @ m
-        if Bd_arr is not None:
-            m_pred = m_pred + Bd_arr @ u_arr[t]
-        P_pred = Ad @ P @ Ad.T + Qd
-        P_pred = _symmetrize(P_pred)
+        # The prior for y[t] is x[t].  Transitioning happens after the update,
+        # matching the documented x[t+1] = Ad @ x[t] + Bd @ u[t] model.
+        m_pred = m.copy()
+        P_pred = P.copy()
 
         m_p[t] = m_pred
         P_p[t] = P_pred
@@ -190,20 +225,40 @@ def kalman_filter(
         # Innovation
         innov = np.array([y_arr[t]]) - H @ m_pred  # shape (1,)
         S = H @ P_pred @ H.T + R                   # shape (1, 1)
-        S_inv = np.linalg.inv(S)
-        K = P_pred @ H.T @ S_inv                   # shape (n, 1)
+        sign, logdet = np.linalg.slogdet(S)
+        if sign <= 0.0 or not np.isfinite(logdet):
+            raise LinOSSError("innovation covariance must be finite and positive definite")
+        try:
+            PHt = P_pred @ H.T
+            K = np.linalg.solve(S, PHt.T).T
+            solved_innov = np.linalg.solve(S, innov)
+        except np.linalg.LinAlgError as exc:
+            raise LinOSSError("innovation covariance must be positive definite") from exc
 
         # Update
         m = m_pred + (K @ innov).reshape(-1)
-        P = P_pred - K @ H @ P_pred
+        residual_map = identity - K @ H
+        P = residual_map @ P_pred @ residual_map.T + K @ R @ K.T
         P = _symmetrize(P)
+        _require_finite("filtered state mean", m)
+        _require_finite("filtered state covariance", P)
 
         m_f[t] = m
         P_f[t] = P
 
         # Log-likelihood contribution: -0.5 * (log|S| + v^T S^{-1} v + k log 2pi)
-        sign, logdet = np.linalg.slogdet(S)
-        loglik += -0.5 * (logdet + innov @ S_inv @ innov + H.shape[0] * np.log(2.0 * np.pi))
+        quadratic = float(innov @ solved_innov)
+        loglik += -0.5 * (
+            logdet + quadratic + H.shape[0] * np.log(2.0 * np.pi)
+        )
+
+        if t + 1 < T:
+            m = Ad @ m
+            if Bd_arr is not None:
+                m = m + Bd_arr @ u_arr[t]
+            P = _symmetrize(Ad @ P @ Ad.T + Qd)
+            _require_finite("predicted state mean", m)
+            _require_finite("predicted state covariance", P)
 
     return {
         "m_f": m_f,

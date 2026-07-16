@@ -28,6 +28,13 @@ def _require_finite(name: str, arr: np.ndarray) -> None:
         raise LinOSSError(f"{name} must contain only finite values")
 
 
+def _positive_dt(dt: float) -> float:
+    dt_f = float(dt)
+    if not np.isfinite(dt_f) or dt_f <= 0.0:
+        raise LinOSSError("dt must be finite and positive")
+    return dt_f
+
+
 def _normalize_mode(mode: str) -> str:
     normalized = str(mode or "implicit").lower().replace("-", "_")
     if normalized in {"im", "implicit"}:
@@ -38,8 +45,14 @@ def _normalize_mode(mode: str) -> str:
 
 
 def _state_vectors(y: Any, z: Any) -> tuple[np.ndarray, np.ndarray]:
-    y_arr = np.asarray(y, dtype=float).reshape(-1)
-    z_arr = np.asarray(z, dtype=float).reshape(-1)
+    y_arr = np.asarray(y, dtype=float)
+    z_arr = np.asarray(z, dtype=float)
+    if y_arr.ndim > 1 or z_arr.ndim > 1:
+        raise InvalidShapeError(
+            f"y and z must each be scalar or 1-D, got {y_arr.shape} and {z_arr.shape}"
+        )
+    y_arr = y_arr.reshape(-1)
+    z_arr = z_arr.reshape(-1)
     if y_arr.shape != z_arr.shape:
         raise InvalidShapeError(
             f"y and z must have the same shape, got {y_arr.shape} and {z_arr.shape}"
@@ -116,7 +129,11 @@ def energy(y: Any, z: Any, A: Any, G: Any | None = None) -> float:
     del G
     y_arr, z_arr = _state_vectors(y, z)
     A_vec = _diagonal_vector("A", A, y_arr.size)
-    return float(0.5 * np.sum(A_vec * y_arr**2 + z_arr**2))
+    with np.errstate(over="ignore", invalid="ignore"):
+        value = float(0.5 * np.sum(A_vec * y_arr**2 + z_arr**2))
+    if not np.isfinite(value):
+        raise LinOSSError("energy must remain finite")
+    return value
 
 
 def delta_energy(previous_energy: float, next_energy: float) -> float:
@@ -163,21 +180,31 @@ def linoss_step(
     y_arr, z_arr = _state_vectors(y, z)
     A_vec = _diagonal_vector("A", A, y_arr.size)
     forcing = _forcing_vector(B, u, y_arr.size)
-    dt_f = float(dt)
-    if not np.isfinite(dt_f):
-        raise LinOSSError("dt must be finite")
+    dt_f = _positive_dt(dt)
     mode_name = _normalize_mode(mode)
     before = energy(y_arr, z_arr, A_vec)
 
-    if mode_name == "implicit":
-        schur = 1.0 / (1.0 + (dt_f**2) * A_vec)
-        z_next = schur * z_arr - dt_f * A_vec * schur * y_arr + dt_f * schur * forcing
-        y_next = schur * y_arr + dt_f * schur * z_arr + (dt_f**2) * schur * forcing
-    elif mode_name == "implicit_explicit":
-        z_next = z_arr - dt_f * A_vec * y_arr + dt_f * forcing
-        y_next = y_arr + dt_f * z_next
-    else:  # pragma: no cover - _normalize_mode guards this
-        raise UnsupportedModeError(f"Unsupported LinOSS mode: {mode!r}")
+    with np.errstate(over="ignore", invalid="ignore", divide="ignore"):
+        if mode_name == "implicit":
+            schur = 1.0 / (1.0 + (dt_f**2) * A_vec)
+            z_next = (
+                schur * z_arr
+                - dt_f * A_vec * schur * y_arr
+                + dt_f * schur * forcing
+            )
+            y_next = (
+                schur * y_arr
+                + dt_f * schur * z_arr
+                + (dt_f**2) * schur * forcing
+            )
+        elif mode_name == "implicit_explicit":
+            z_next = z_arr - dt_f * A_vec * y_arr + dt_f * forcing
+            y_next = y_arr + dt_f * z_next
+        else:  # pragma: no cover - _normalize_mode guards this
+            raise UnsupportedModeError(f"Unsupported LinOSS mode: {mode!r}")
+
+    _require_finite("y_next", y_next)
+    _require_finite("z_next", z_next)
 
     after = energy(y_next, z_next, A_vec)
     return y_next, z_next, {
@@ -208,22 +235,24 @@ def damped_linoss_step(
         raise InvalidDampingError("G damping must be non-negative")
 
     forcing = _forcing_vector(B, u, y_arr.size)
-    dt_f = float(dt)
-    if not np.isfinite(dt_f):
-        raise LinOSSError("dt must be finite")
+    dt_f = _positive_dt(dt)
     mode_name = _normalize_mode(mode)
     before = energy(y_arr, z_arr, A_vec)
 
-    if mode_name == "implicit":
-        denom = 1.0 + dt_f * G_vec + (dt_f**2) * A_vec
-        z_next = (z_arr - dt_f * A_vec * y_arr + dt_f * forcing) / denom
-        y_next = y_arr + dt_f * z_next
-    elif mode_name == "implicit_explicit":
-        denom = 1.0 + dt_f * G_vec
-        z_next = (z_arr - dt_f * A_vec * y_arr + dt_f * forcing) / denom
-        y_next = y_arr + dt_f * z_next
-    else:  # pragma: no cover - _normalize_mode guards this
-        raise UnsupportedModeError(f"Unsupported LinOSS mode: {mode!r}")
+    with np.errstate(over="ignore", invalid="ignore", divide="ignore"):
+        if mode_name == "implicit":
+            denom = 1.0 + dt_f * G_vec + (dt_f**2) * A_vec
+            z_next = (z_arr - dt_f * A_vec * y_arr + dt_f * forcing) / denom
+            y_next = y_arr + dt_f * z_next
+        elif mode_name == "implicit_explicit":
+            denom = 1.0 + dt_f * G_vec
+            z_next = (z_arr - dt_f * A_vec * y_arr + dt_f * forcing) / denom
+            y_next = y_arr + dt_f * z_next
+        else:  # pragma: no cover - _normalize_mode guards this
+            raise UnsupportedModeError(f"Unsupported LinOSS mode: {mode!r}")
+
+    _require_finite("y_next", y_next)
+    _require_finite("z_next", z_next)
 
     after = energy(y_next, z_next, A_vec)
     return y_next, z_next, {
@@ -311,14 +340,32 @@ def linoss_scan(
         raise InvalidShapeError(
             f"U must be 1-D (T,) or 2-D (T, m), got shape {U_arr.shape!r}"
         )
+    _require_finite("U", U_arr)
+    dt_f = _positive_dt(dt)
+    mode_name = _normalize_mode(mode)
 
     # Resolve initial state — infer n from y0/z0 if provided, else from A.
     if y0 is not None:
-        y_curr = np.asarray(y0, dtype=float).reshape(-1)
+        y_arr = np.asarray(y0, dtype=float)
+        if y_arr.ndim > 1:
+            raise InvalidShapeError(f"y must be scalar or 1-D, got shape {y_arr.shape}")
+        y_curr = y_arr.reshape(-1)
+        _require_finite("y", y_curr)
         n = y_curr.size
-        z_curr = np.zeros(n) if z0 is None else np.asarray(z0, dtype=float).reshape(-1)
+        if z0 is None:
+            z_curr = np.zeros(n)
+        else:
+            z_arr = np.asarray(z0, dtype=float)
+            if z_arr.ndim > 1:
+                raise InvalidShapeError(f"z must be scalar or 1-D, got shape {z_arr.shape}")
+            z_curr = z_arr.reshape(-1)
+            _require_finite("z", z_curr)
     elif z0 is not None:
-        z_curr = np.asarray(z0, dtype=float).reshape(-1)
+        z_arr = np.asarray(z0, dtype=float)
+        if z_arr.ndim > 1:
+            raise InvalidShapeError(f"z must be scalar or 1-D, got shape {z_arr.shape}")
+        z_curr = z_arr.reshape(-1)
+        _require_finite("z", z_curr)
         n = z_curr.size
         y_curr = np.zeros(n)
     else:
@@ -340,8 +387,17 @@ def linoss_scan(
                 n = U_arr.shape[1]
             else:
                 n = 1
+        elif A_arr.ndim == 1:
+            n = A_arr.size
+        elif A_arr.ndim == 2 and A_arr.shape[0] == A_arr.shape[1]:
+            off_diag = A_arr - np.diag(np.diag(A_arr))
+            if not np.allclose(off_diag, 0.0):
+                raise InvalidShapeError("A matrix must be diagonal")
+            n = A_arr.shape[0]
         else:
-            n = A_arr.reshape(-1).size
+            raise InvalidShapeError(
+                f"A must be scalar, a vector, or a diagonal square matrix; got {A_arr.shape}"
+            )
         y_curr = np.zeros(n)
         z_curr = np.zeros(n)
 
@@ -350,14 +406,24 @@ def linoss_scan(
             f"y0 and z0 must have the same length, got {y_curr.shape} and {z_curr.shape}"
         )
 
+    A_vec = _diagonal_vector("A", A, n)
+    use_damping = damping is not None or G is not None
+    G_eff = damping if damping is not None else G
+    if use_damping:
+        G_vec = _diagonal_vector("G", G_eff, n)
+        if np.any(G_vec < 0.0):
+            raise InvalidDampingError("G damping must be non-negative")
+    else:
+        G_vec = None
+
+    probe_u: Any = 0.0 if U_arr.ndim == 1 else np.zeros(U_arr.shape[1])
+    _forcing_vector(B, probe_u, n)
+
     # Pre-allocate trajectory arrays (T+1 rows).
     Y = np.empty((T + 1, y_curr.size), dtype=float)
     Z = np.empty((T + 1, z_curr.size), dtype=float)
     Y[0] = y_curr
     Z[0] = z_curr
-
-    use_damping = damping is not None or G is not None
-    G_eff = damping if damping is not None else G
 
     metrics_seq: list[dict[str, Any]] = []
 
@@ -367,10 +433,10 @@ def linoss_scan(
             y_next, z_next, step_metrics = damped_linoss_step(
                 y=y_curr,
                 z=z_curr,
-                A=A,
-                G=G_eff,
-                dt=dt,
-                mode=mode,
+                A=A_vec,
+                G=G_vec,
+                dt=dt_f,
+                mode=mode_name,
                 B=B,
                 u=u_t,
             )
@@ -378,9 +444,9 @@ def linoss_scan(
             y_next, z_next, step_metrics = linoss_step(
                 y=y_curr,
                 z=z_curr,
-                A=A,
-                dt=dt,
-                mode=mode,
+                A=A_vec,
+                dt=dt_f,
+                mode=mode_name,
                 B=B,
                 u=u_t,
             )

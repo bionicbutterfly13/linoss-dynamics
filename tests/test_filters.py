@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 from linoss_dynamics.filters import kalman_filter, rts_smoother
-from linoss_dynamics.solver import InvalidShapeError
+from linoss_dynamics.solver import InvalidShapeError, LinOSSError
 
 
 # ---------------------------------------------------------------------------
@@ -45,6 +45,38 @@ def test_kalman_filter_shapes() -> None:
     assert filt["m_p"].shape == (T, n)
     assert filt["P_p"].shape == (T, n, n)
     assert np.isfinite(filt["loglik"])
+
+
+def test_first_observation_updates_initial_state_before_transition() -> None:
+    """The documented y[0] observation belongs to x[0], represented by m0/P0."""
+    filt = kalman_filter(
+        y=np.array([1.0]),
+        Ad=np.array([[2.0]]),
+        Qd=np.array([[0.0]]),
+        H=np.array([[1.0]]),
+        R=np.array([[1.0]]),
+        m0=np.array([1.0]),
+        P0=np.array([[0.0]]),
+    )
+
+    np.testing.assert_allclose(filt["m_p"][0], [1.0])
+    np.testing.assert_allclose(filt["m_f"][0], [1.0])
+
+
+def test_control_u_t_drives_next_state_not_current_observation() -> None:
+    filt = kalman_filter(
+        y=np.array([0.0, 5.0]),
+        Ad=np.array([[1.0]]),
+        Qd=np.array([[0.0]]),
+        H=np.array([[1.0]]),
+        R=np.array([[1e-12]]),
+        m0=np.array([0.0]),
+        P0=np.array([[0.0]]),
+        Bd=np.array([[1.0]]),
+        u=np.array([5.0, 99.0]),
+    )
+
+    np.testing.assert_allclose(filt["m_p"][:, 0], [0.0, 5.0])
 
 
 def test_kalman_filter_converges_random_walk() -> None:
@@ -255,6 +287,48 @@ def test_kalman_error_Qd_shape_mismatch() -> None:
 
     with pytest.raises(InvalidShapeError):
         kalman_filter(y, Ad, Qd_bad, H, R)
+
+
+@pytest.mark.parametrize(
+    ("overrides", "match"),
+    [
+        ({"Ad": np.array([[np.nan]])}, "Ad"),
+        ({"Qd": np.array([[-0.1]])}, "Qd.*positive semi-definite"),
+        ({"H": np.array([[np.inf]])}, "H"),
+        ({"R": np.array([[-1.0]])}, "R.*positive semi-definite"),
+        ({"P0": np.array([[-1.0]])}, "P0.*positive semi-definite"),
+        ({"m0": np.array([np.nan])}, "m0"),
+        ({"y": np.array([np.nan])}, "y"),
+        ({"Bd": np.array([[np.inf]]), "u": np.array([0.0])}, "Bd"),
+        ({"Bd": np.array([[1.0]]), "u": np.array([np.nan])}, "u"),
+    ],
+)
+def test_kalman_rejects_invalid_numeric_models(overrides, match) -> None:
+    kwargs = {
+        "y": np.array([0.0]),
+        "Ad": np.array([[1.0]]),
+        "Qd": np.array([[0.1]]),
+        "H": np.array([[1.0]]),
+        "R": np.array([[1.0]]),
+        "m0": np.array([0.0]),
+        "P0": np.array([[1.0]]),
+    }
+    kwargs.update(overrides)
+
+    with pytest.raises(LinOSSError, match=match):
+        kalman_filter(**kwargs)
+
+
+def test_kalman_rejects_nonpositive_innovation_covariance() -> None:
+    with pytest.raises(LinOSSError, match="innovation covariance.*positive definite"):
+        kalman_filter(
+            y=np.array([0.0]),
+            Ad=np.array([[1.0]]),
+            Qd=np.array([[0.0]]),
+            H=np.array([[0.0]]),
+            R=np.array([[0.0]]),
+            P0=np.array([[0.0]]),
+        )
 
 
 def test_kalman_error_control_only_Bd() -> None:

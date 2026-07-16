@@ -43,6 +43,14 @@ def test_is_stable_implicit_positive_G_is_stable():
     assert "G" in reason
 
 
+@pytest.mark.parametrize("dt", [0.0, -0.1, np.nan, np.inf])
+def test_is_stable_implicit_rejects_invalid_provided_dt(dt):
+    stable, reason = is_stable(np.array([1.0]), G=np.array([0.1]), dt=dt, mode="implicit")
+
+    assert stable is False
+    assert "finite and positive" in reason
+
+
 def test_is_stable_implicit_negative_G_is_unstable():
     stable, reason = is_stable(np.array([1.0]), G=np.array([-0.1]), mode="implicit")
     assert stable is False

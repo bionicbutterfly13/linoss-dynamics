@@ -71,6 +71,13 @@ def is_stable(
     mode_name = _normalize_mode(mode)
     A_arr = _parameter_vector("A", A)
 
+    if dt is not None:
+        dt_f = float(dt)
+        if not np.isfinite(dt_f) or dt_f <= 0.0:
+            return False, "dt must be finite and positive for stability check"
+    else:
+        dt_f = None
+
     # Vacuously stable when A has no entries — nothing to violate any condition.
     if A_arr.size == 0:
         return True, "vacuously stable: empty A"
@@ -90,9 +97,7 @@ def is_stable(
     if dt is None:
         return False, "dt required for IMEX stability check"
 
-    dt_f = float(dt)
-    if not np.isfinite(dt_f) or dt_f <= 0.0:
-        return False, "dt must be finite and positive for IMEX stability check"
+    assert dt_f is not None
 
     if np.any(A_arr < 0.0):
         neg_vals = A_arr[A_arr < 0.0]

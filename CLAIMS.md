@@ -6,6 +6,10 @@
 - The package supports explicit non-negative damping `G` for D-LinOSS-style runtime damping.
 - The package is dependency-light and intended for agent runtimes, control loops, examples, and tests.
 - The package separates stiffness/frequency (`A`) from damping/forgetting (`G`).
+- Public solvers reject non-finite inputs, non-positive timesteps, and
+  matrix-shaped state rather than silently flattening it.
+- The Kalman filter uses the documented `y[t]` observes `x[t]` timing and
+  validates covariance domains before filtering.
 
 ## Explanation of purpose
 

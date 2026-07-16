@@ -11,7 +11,10 @@ import pytest
 
 scipy = pytest.importorskip("scipy")  # noqa: F841 — skips module if scipy absent
 
-from linoss_dynamics.solver import InvalidDampingError  # noqa: E402 — must come after importorskip
+from linoss_dynamics.solver import (  # noqa: E402 — must come after importorskip
+    InvalidDampingError,
+    LinOSSError,
+)
 from linoss_dynamics.discretize import (  # noqa: E402 — must come after importorskip
     discretize_control,
     discretize_lti_with_noise,
@@ -159,3 +162,28 @@ def test_qd_is_psd():
     assert min_eigval >= -1e-10, (
         f"Qd has a negative eigenvalue {min_eigval!r}, not positive semi-definite"
     )
+
+
+@pytest.mark.parametrize(
+    ("A_c", "L", "Qc", "match"),
+    [
+        (np.array([[np.nan]]), np.ones((1, 1)), np.eye(1), "A_c"),
+        (np.zeros((1, 1)), np.array([[np.inf]]), np.eye(1), "L"),
+        (np.zeros((1, 1)), np.ones((1, 1)), np.array([[np.nan]]), "Qc"),
+    ],
+)
+def test_discretize_lti_rejects_nonfinite_matrices(A_c, L, Qc, match):
+    with pytest.raises(LinOSSError, match=match):
+        discretize_lti_with_noise(A_c, L, Qc, dt=0.1)
+
+
+@pytest.mark.parametrize(
+    ("A_c", "B", "match"),
+    [
+        (np.array([[np.nan]]), np.ones((1, 1)), "A_c"),
+        (np.zeros((1, 1)), np.array([[np.inf]]), "B"),
+    ],
+)
+def test_discretize_control_rejects_nonfinite_matrices(A_c, B, match):
+    with pytest.raises(LinOSSError, match=match):
+        discretize_control(A_c, B, dt=0.1)

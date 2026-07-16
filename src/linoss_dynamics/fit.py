@@ -116,7 +116,10 @@ def fit_oscillator_mle(
     if not np.isfinite(dt_f) or dt_f <= 0.0:
         raise ValueError(f"'dt' must be finite and positive, got {dt!r}")
 
-    y_arr = np.asarray(y, dtype=float).reshape(-1)
+    y_arr = np.asarray(y, dtype=float)
+    if y_arr.ndim > 1:
+        raise InvalidShapeError(f"y must be scalar or 1-D, got shape {y_arr.shape!r}")
+    y_arr = y_arr.reshape(-1)
     T = y_arr.size
     if T == 0:
         raise ValueError("'y' must contain at least one observation")
@@ -131,11 +134,16 @@ def fit_oscillator_mle(
     if u is None:
         u_arr = np.zeros(T)
     else:
-        u_arr = np.asarray(u, dtype=float).reshape(-1)
+        u_arr = np.asarray(u, dtype=float)
+        if u_arr.ndim > 1:
+            raise InvalidShapeError(f"u must be scalar or 1-D, got shape {u_arr.shape!r}")
+        u_arr = u_arr.reshape(-1)
         if u_arr.size != T:
             raise InvalidShapeError(
                 f"u must have length {T} to match y, got length {u_arr.size}"
             )
+        if not np.all(np.isfinite(u_arr)):
+            raise ValueError("u must contain only finite values")
 
     # Initial guess in natural space, then log-transform.
     if init is None:
@@ -177,8 +185,15 @@ def fit_oscillator_mle(
 
     res = _scipy_minimize(objective, theta0, method=method)  # type: ignore[misc]
 
+    result_x = np.asarray(res.x, dtype=float)
+    result_fun = float(res.fun)
+    if result_x.shape != (4,) or not np.all(np.isfinite(result_x)) or not np.isfinite(result_fun):
+        raise LinOSSError("optimization returned a non-finite result")
+    if not bool(res.success):
+        raise LinOSSError(f"optimization failed: {res.message}")
+
     # Recover parameters from best theta found.
-    beta, omega, sigma_proc, sigma_obs = np.exp(res.x)
+    beta, omega, sigma_proc, sigma_obs = np.exp(result_x)
 
     # ------------------------------------------------------------------ #
     # Final run with fitted parameters                                    #
@@ -191,6 +206,8 @@ def fit_oscillator_mle(
 
     filt = kalman_filter(y_cent, Ad, Qd, H, R, P0=P0, Bd=Bd, u=u_arr)
     smooth = rts_smoother(Ad, filt)
+    if not np.isfinite(filt["loglik"]):
+        raise LinOSSError("final fitted model produced a non-finite log-likelihood")
 
     return {
         "beta": float(beta),

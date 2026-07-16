@@ -38,7 +38,8 @@ __all__ = ["damped_oscillator_closed_form"]
 # Internal helpers
 # ---------------------------------------------------------------------------
 
-_CRITICAL_DAMP_TOL: float = 1e-10
+_CRITICAL_DAMP_RTOL: float = 1e-10
+_ZERO_STIFFNESS_RTOL: float = float(np.sqrt(np.finfo(float).eps))
 
 
 def _broadcast_params(
@@ -64,10 +65,20 @@ def _broadcast_params(
         ValueError: If ``omega`` contains non-positive values.
         InvalidDampingError: If ``gamma`` contains negative values.
     """
-    y_a = np.asarray(y, dtype=float).reshape(-1)
-    z_a = np.asarray(z, dtype=float).reshape(-1)
-    omega_a = np.asarray(omega, dtype=float).reshape(-1)
-    gamma_a = np.asarray(gamma, dtype=float).reshape(-1)
+    values = {"y": y, "z": z, "omega": omega, "gamma": gamma}
+    arrays: dict[str, np.ndarray] = {}
+    for name, value in values.items():
+        arr = np.asarray(value, dtype=float)
+        if arr.ndim > 1:
+            raise InvalidShapeError(
+                f"{name} must be scalar or 1-D, got shape {arr.shape!r}"
+            )
+        arrays[name] = arr.reshape(-1)
+
+    y_a = arrays["y"]
+    z_a = arrays["z"]
+    omega_a = arrays["omega"]
+    gamma_a = arrays["gamma"]
 
     # Broadcast to a common size.
     try:
@@ -129,50 +140,53 @@ def _matrix_exp_row(
     m10 = np.empty(n)
     m11 = np.empty(n)
 
-    discriminant = gamma**2 - omega**2
+    scale = np.maximum(gamma, omega)
+    critical = np.abs(gamma - omega) <= _CRITICAL_DAMP_RTOL * scale
 
     # --- underdamped mask (ω > γ, Δ < 0) ---
-    ud = discriminant < -_CRITICAL_DAMP_TOL
+    ud = (gamma < omega) & ~critical
     if np.any(ud):
         g = gamma[ud]
         w = omega[ud]
-        wd = np.sqrt(omega[ud] ** 2 - gamma[ud] ** 2)
+        wd = np.sqrt(w - g) * np.sqrt(w) * np.sqrt(1.0 + g / w)
         edt = np.exp(-g * dt)
-        c = np.cos(wd * dt)
-        s = np.sin(wd * dt)
-        sinc = s / wd          # sin(ω_d·dt)/ω_d — well conditioned since ω_d > 0
+        phase = wd * dt
+        c = np.cos(phase)
+        sinc = dt * np.sinc(phase / np.pi)
 
         m00[ud] = edt * (c + g * sinc)
         m01[ud] = edt * sinc
-        m10[ud] = edt * (-w**2 * sinc)
+        m10[ud] = -edt * w * (w * sinc)
         m11[ud] = edt * (c - g * sinc)
 
     # --- critically damped mask (ω ≈ γ) ---
-    cd = np.abs(discriminant) <= _CRITICAL_DAMP_TOL
+    cd = critical
     if np.any(cd):
         g = gamma[cd]
         w = omega[cd]
-        edt = np.exp(-g * dt)
+        scaled_g = g * dt
+        edt = np.exp(-scaled_g)
 
-        m00[cd] = edt * (1.0 + g * dt)
+        m00[cd] = edt * (1.0 + scaled_g)
         m01[cd] = edt * dt
-        m10[cd] = edt * (-w**2 * dt)
-        m11[cd] = edt * (1.0 - g * dt)
+        m10[cd] = -edt * w * (w * dt)
+        m11[cd] = edt * (1.0 - scaled_g)
 
     # --- overdamped mask (β > ω, Δ > 0) ---
-    od = discriminant > _CRITICAL_DAMP_TOL
+    od = (gamma > omega) & ~critical
     if np.any(od):
         g = gamma[od]
         w = omega[od]
-        wh = np.sqrt(discriminant[od])
-        exp_slow = np.exp((-g + wh) * dt)
+        wh = np.sqrt(g - w) * np.sqrt(g) * np.sqrt(1.0 + w / g)
+        slow_rate = -w * (w / (g + wh))
+        exp_slow = np.exp(slow_rate * dt)
         exp_fast = np.exp((-g - wh) * dt)
         cosh_scaled = 0.5 * (exp_slow + exp_fast)
         sinh_scaled = 0.5 * (exp_slow - exp_fast) / wh
 
         m00[od] = cosh_scaled + g * sinh_scaled
         m01[od] = sinh_scaled
-        m10[od] = -w**2 * sinh_scaled
+        m10[od] = -w * (w * sinh_scaled)
         m11[od] = cosh_scaled - g * sinh_scaled
 
     return m00, m01, m10, m11
@@ -252,23 +266,52 @@ def damped_oscillator_closed_form(
 
     y_a, z_a, omega_a, gamma_a = _broadcast_params(y, z, omega, gamma)
 
-    # Particular solution for constant forcing: y_p = u/ω², z_p = 0.
     forcing_f = float(forcing)
-    if forcing_f != 0.0:
-        y_p = forcing_f / omega_a**2
-        y_shifted = y_a - y_p
-    else:
-        y_p = np.zeros_like(y_a)
-        y_shifted = y_a
+    if not np.isfinite(forcing_f):
+        raise LinOSSError("forcing must be finite")
 
     # Compute matrix exponential entries for each oscillator.
     m00, m01, m10, m11 = _matrix_exp_row(omega_a, gamma_a, dt_f)
 
-    # Apply the matrix exponential to the (shifted) state vector.
-    y_hom_next = m00 * y_shifted + m01 * z_a
-    z_hom_next = m10 * y_shifted + m11 * z_a
+    transition = np.stack((m00, m01, m10, m11))
+    _require_finite("state transition", transition)
 
-    y_next = y_p + y_hom_next
-    z_next = z_hom_next
+    with np.errstate(over="ignore", invalid="ignore", divide="ignore"):
+        y_next = m00 * y_a + m01 * z_a
+        z_next = m10 * y_a + m11 * z_a
+
+        if forcing_f != 0.0:
+            scaled_omega = np.abs(omega_a * dt_f)
+            scaled_gamma = np.abs(gamma_a * dt_f)
+            zero_stiffness = scaled_omega <= _ZERO_STIFFNESS_RTOL * np.maximum(
+                1.0, scaled_gamma
+            )
+
+            k_y = np.empty_like(omega_a)
+            regular = ~zero_stiffness
+            if np.any(regular):
+                omega_sq = omega_a[regular] * omega_a[regular]
+                k_y[regular] = (1.0 - m00[regular]) / omega_sq
+
+            if np.any(zero_stiffness):
+                x = 2.0 * gamma_a[zero_stiffness] * dt_f
+                small_x = np.abs(x) < 1e-4
+                phi_2 = np.empty_like(x)
+                phi_2[small_x] = (
+                    0.5
+                    - x[small_x] / 6.0
+                    + x[small_x] ** 2 / 24.0
+                    - x[small_x] ** 3 / 120.0
+                )
+                phi_2[~small_x] = (
+                    x[~small_x] + np.expm1(-x[~small_x])
+                ) / x[~small_x] ** 2
+                k_y[zero_stiffness] = dt_f**2 * phi_2
+
+            y_next = y_next + forcing_f * k_y
+            z_next = z_next + forcing_f * m01
+
+    _require_finite("y_next", y_next)
+    _require_finite("z_next", z_next)
 
     return y_next, z_next

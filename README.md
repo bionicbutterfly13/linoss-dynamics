@@ -182,6 +182,12 @@ surface, LinOSS relationship, and adjacent technology categories, see
 The package deliberately keeps those controls separate. Damping is not modeled
 as hidden `A` scaling, and negative `G` values are rejected.
 
+Public numerical entry points require finite inputs. Oscillator state is scalar
+or one-dimensional; matrix-shaped state is rejected instead of flattened.
+Timesteps must be finite and strictly positive. IMEX is conditionally stable and
+requires `dt * sqrt(A) < 2`; the validator rejects requests at or beyond that
+boundary. Implicit mode remains the stable choice for stiff systems.
+
 Supported damping shapes:
 
 - scalar `G`
@@ -233,6 +239,17 @@ Supported step modes:
 | `kalman_filter(y, Ad, Qd, H, R, ...)` | Linear-Gaussian Kalman filter; returns filtered moments and log-likelihood. |
 | `rts_smoother(Ad, filt)` | Rauch-Tung-Striebel backward smoother over Kalman filter outputs. |
 | `fit_oscillator_mle(y, dt, ...)` | MLE parameter recovery for a damped oscillator SSM; returns fitted parameters and filter outputs. |
+
+The filtering convention is `y[t] = H x[t] + noise`: observation `y[t]`
+updates state `x[t]`, then the transition (and optional control `u[t]`) predicts
+`x[t+1]`. Covariance inputs must be finite and positive semidefinite, and the
+innovation covariance must be positive definite. MLE rejects non-finite
+controls and failed or non-finite optimizer results instead of returning them as
+normal fits.
+
+Optional probabilistic names remain importable without SciPy so public API
+introspection and wildcard imports behave normally; calling one without the
+extra installed raises `LinOSSError` with the required install hint.
 
 Public errors:
 

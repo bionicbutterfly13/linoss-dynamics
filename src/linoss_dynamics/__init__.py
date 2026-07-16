@@ -27,9 +27,10 @@ from .stability import (
     period_from_omega,
 )
 
-# Optional probabilistic API (scipy-gated).  Symbols are resolved lazily via
-# __getattr__ so that importing the package never fails on a scipy-absent
-# install, but callers get a clear install hint if they try to use them.
+# Optional probabilistic API (scipy-gated).  The defining modules import even
+# without SciPy and raise a clear install hint only when a gated function is
+# called.  Lazy resolution therefore remains compatible with introspection and
+# ``from linoss_dynamics import *`` on a core-only installation.
 
 _PROBABILISTIC_SYMBOLS: dict[str, tuple[str, str]] = {
     "discretize_control": ("linoss_dynamics.discretize", "discretize_control"),
@@ -38,27 +39,16 @@ _PROBABILISTIC_SYMBOLS: dict[str, tuple[str, str]] = {
     "fit_oscillator_mle": ("linoss_dynamics.fit", "fit_oscillator_mle"),
 }
 
-try:
-    import scipy  # noqa: F401
-
-    _HAS_PROBABILISTIC = True
-except ImportError:
-    _HAS_PROBABILISTIC = False
-
-
 def __getattr__(name: str):  # noqa: ANN201
-    """Lazy-load scipy-gated symbols with a helpful error on missing scipy."""
+    """Lazy-load optional symbols without importing SciPy at package import time."""
     if name in _PROBABILISTIC_SYMBOLS:
-        if not _HAS_PROBABILISTIC:
-            raise LinOSSError(
-                f"{name!r} requires the optional scipy dependency. "
-                f"Install with: pip install linoss-dynamics[probabilistic]"
-            )
         import importlib
 
         module_path, symbol_name = _PROBABILISTIC_SYMBOLS[name]
         module = importlib.import_module(module_path)
-        return getattr(module, symbol_name)
+        symbol = getattr(module, symbol_name)
+        globals()[name] = symbol
+        return symbol
     raise AttributeError(f"module 'linoss_dynamics' has no attribute {name!r}")
 
 __all__ = [

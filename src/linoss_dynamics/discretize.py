@@ -45,7 +45,13 @@ def _check_square(name: str, arr: np.ndarray) -> int:
         raise InvalidShapeError(
             f"{name!r} must be a square 2-D matrix, got shape {arr.shape!r}"
         )
+    _require_finite(name, arr)
     return arr.shape[0]
+
+
+def _require_finite(name: str, arr: np.ndarray) -> None:
+    if not np.all(np.isfinite(arr)):
+        raise LinOSSError(f"{name} must contain only finite values")
 
 
 def _as_positive_float(name: str, value: float, *, allow_zero: bool = False) -> float:
@@ -61,6 +67,7 @@ def _as_positive_float(name: str, value: float, *, allow_zero: bool = False) -> 
 
 
 def _check_symmetric_psd(name: str, arr: np.ndarray) -> None:
+    _require_finite(name, arr)
     if not np.allclose(arr, arr.T, rtol=1e-10, atol=1e-12):
         raise ValueError(f"{name!r} must be symmetric positive semi-definite")
     min_eig = float(np.linalg.eigvalsh(arr).min())
@@ -128,6 +135,7 @@ def discretize_lti_with_noise(
         raise InvalidShapeError(
             f"'L' must have shape (n, q) with n={n}, got {L.shape!r}"
         )
+    _require_finite("L", L)
     q = L.shape[1]
 
     if Qc.shape != (q, q):
@@ -147,6 +155,7 @@ def discretize_lti_with_noise(
     ) * dt_f
 
     Phi = expm(M)  # type: ignore[misc]
+    _require_finite("discretized transition", Phi)
     Ad = Phi[:n, :n]
     Qd_raw = Phi[:n, n:] @ Ad.T
     Qd = 0.5 * (Qd_raw + Qd_raw.T)  # enforce numerical symmetry
@@ -204,6 +213,7 @@ def discretize_control(
         raise InvalidShapeError(
             f"'B' must have shape (n, m) with n={n}, got {B.shape!r}"
         )
+    _require_finite("B", B)
     m = B.shape[1]
 
     dt_f = _as_positive_float("dt", dt)
@@ -216,6 +226,7 @@ def discretize_control(
     ) * dt_f
 
     Phi = expm(M)  # type: ignore[misc]
+    _require_finite("discretized control transition", Phi)
     Ad = Phi[:n, :n]
     Bd = Phi[:n, n : n + m]
 

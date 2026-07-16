@@ -8,7 +8,8 @@ import pytest
 scipy = pytest.importorskip("scipy")
 
 from linoss_dynamics.discretize import oscillator_mats  # noqa: E402
-from linoss_dynamics.solver import InvalidShapeError  # noqa: E402
+from linoss_dynamics.solver import InvalidShapeError, LinOSSError  # noqa: E402
+import linoss_dynamics.fit as fit_module  # noqa: E402
 from linoss_dynamics.fit import fit_oscillator_mle  # noqa: E402
 
 
@@ -205,6 +206,10 @@ class TestInputValidation:
         with pytest.raises(InvalidShapeError, match="length 5"):
             fit_oscillator_mle(y, dt=0.05, u=np.zeros(4))
 
+    def test_fit_rejects_nonfinite_u(self) -> None:
+        with pytest.raises(ValueError, match="u.*finite"):
+            fit_oscillator_mle(np.zeros(5), dt=0.05, u=np.array([0.0, 0.0, np.nan, 0.0, 0.0]))
+
     def test_fit_rejects_bad_init_shape(self) -> None:
         y = np.zeros(5)
         with pytest.raises(InvalidShapeError, match="4-tuple"):
@@ -214,6 +219,36 @@ class TestInputValidation:
         y = np.zeros(5)
         with pytest.raises(ValueError, match="strictly positive"):
             fit_oscillator_mle(y, dt=0.05, init=(0.0, 2.0, 0.3, 0.2))
+
+    def test_fit_rejects_unsuccessful_optimizer_result(self, monkeypatch) -> None:
+        def fail_optimizer(objective, theta0, method):
+            del objective, method
+            return scipy.optimize.OptimizeResult(
+                success=False,
+                x=theta0,
+                fun=1.0,
+                message="forced failure",
+            )
+
+        monkeypatch.setattr(fit_module, "_scipy_minimize", fail_optimizer)
+
+        with pytest.raises(LinOSSError, match="optimization failed.*forced failure"):
+            fit_oscillator_mle(np.array([0.0, 0.1, -0.1]), dt=0.05)
+
+    def test_fit_rejects_nonfinite_optimizer_result(self, monkeypatch) -> None:
+        def nonfinite_optimizer(objective, theta0, method):
+            del objective, theta0, method
+            return scipy.optimize.OptimizeResult(
+                success=True,
+                x=np.full(4, np.nan),
+                fun=np.nan,
+                message="bad numerics",
+            )
+
+        monkeypatch.setattr(fit_module, "_scipy_minimize", nonfinite_optimizer)
+
+        with pytest.raises(LinOSSError, match="non-finite result"):
+            fit_oscillator_mle(np.array([0.0, 0.1, -0.1]), dt=0.05)
 
 
 class TestWithForcingPath:
