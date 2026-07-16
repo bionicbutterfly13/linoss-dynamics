@@ -42,7 +42,7 @@ The package core must not depend on:
 Host applications should depend on this package through normal Python package
 installation and keep host-specific adapters outside the package core.
 
-## Module Map (v0.2.1)
+## Module Map (v0.2.2)
 
 | Layer | Files | Responsibility |
 | --- | --- | --- |

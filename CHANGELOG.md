@@ -2,6 +2,19 @@
 
 ## [Unreleased]
 
+## [0.2.2] — 2026-07-16
+
+### Fixed
+
+- Public numerical APIs now reject non-finite values, non-positive timesteps,
+  and matrix-shaped state instead of silently accepting or flattening them.
+- The closed-form damped oscillator remains finite near critical damping,
+  strong overdamping, and near-zero stiffness with constant forcing.
+- The Kalman filter now applies the documented `y[t]` observes `x[t]` timing
+  and validates covariance symmetry and positive-semidefinite domains.
+- Optional probabilistic symbols remain introspectable on core-only installs
+  and raise the SciPy install hint only when a gated function is called.
+
 ## [0.2.1] — 2026-06-01
 
 ### Added
