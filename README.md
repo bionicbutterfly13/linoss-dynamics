@@ -32,7 +32,7 @@ network layers:
 | Use case | Training neural networks with LinOSS layers | Runtime simulation, control, replay-safe systems |
 | Stack | JAX + Equinox | NumPy only — zero deep-learning dependencies |
 | Granularity | Sequence-level via JAX `scan` (`apply_linoss_im`, `apply_linoss_imex`) | Single-step (`linoss_step`, `damped_linoss_step`) |
-| Damping | Implicit (rolled into `A`) | **Explicit, non-negativity validated** (`G` parameter) |
+| Damping | None in the LinOSS model; D-LinOSS adds learned damping ([`jaredbmit/damped-linoss`](https://github.com/jaredbmit/damped-linoss)) | **Explicit, non-negativity validated** (`G` parameter) |
 | Energy diagnostics | Not exposed | `energy`, `delta_energy`, `convergence_window` |
 | Errors | Generic shape errors | Typed hierarchy (`LinOSSError`, `InvalidShapeError`, `InvalidDampingError`, `UnsupportedModeError`) |
 | Determinism contract | Best-effort (training-oriented) | Replay-safe — pure NumPy, deterministic, no hidden state |
@@ -41,7 +41,7 @@ network layers:
 ### Who needs `linoss-dynamics` specifically
 
 - **Replay-safe agentic systems** — needed inside deterministic kernels where
-  every step must be byte-reproducible (e.g. consumed by
+  every step must be repeatable for the same inputs and NumPy build (e.g. consumed by
   [`elume`](https://github.com/bionicbutterfly13/elume) at runtime).
 - **Simulation and control** — robotics, signal processing, vibration analysis,
   and any context that uses oscillatory dynamics as a runtime model rather than
@@ -171,7 +171,7 @@ Runnable tutorials for all use cases are in [examples/](examples/README.md).
 
 For a single bounded prompt/context packet covering the package purpose, symbol
 surface, LinOSS relationship, and adjacent technology categories, see
-[docs/heredoc-context.md](docs/heredoc-context.md).
+[docs/heredoc-context.md](docs/heredoc-context.md). For a guided read, see [docs/walkthrough.md](docs/walkthrough.md).
 
 ## Numerical Contract
 
@@ -300,7 +300,7 @@ This package is not the original LinOSS or D-LinOSS research implementation.
 - D-LinOSS / learned damping: Jared Boyer, T. Konstantin Rusch, and Daniela Rus,
   `Learning to Dissipate Energy in Oscillatory State-Space Models`,
   arXiv:2505.12171.
-- Official LinOSS ecosystem: <https://github.com/tk-rusch/linoss>.
+- Official code: <https://github.com/tk-rusch/linoss> (LinOSS), <https://github.com/jaredbmit/damped-linoss> (D-LinOSS).
 - Discretax / former Linax ecosystem: <https://github.com/camail-official/discretax>.
 
 See [PROVENANCE.md](PROVENANCE.md) and [CLAIMS.md](CLAIMS.md) before making

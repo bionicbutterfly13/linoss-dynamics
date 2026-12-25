@@ -9,6 +9,7 @@ Status: active provenance record for public alpha.
 | T. Konstantin Rusch and Daniela Rus, `Oscillatory State-Space Models` | LinOSS mathematical foundation and discretization context | <https://arxiv.org/abs/2410.03943> |
 | `tk-rusch/linoss` | Official LinOSS research implementation ecosystem | <https://github.com/tk-rusch/linoss> |
 | Jared Boyer, T. Konstantin Rusch, and Daniela Rus, `Learning to Dissipate Energy in Oscillatory State-Space Models` | D-LinOSS damping motivation and attribution source | <https://arxiv.org/abs/2505.12171> |
+| `jaredbmit/damped-linoss` | Official D-LinOSS research implementation (MIT) | <https://github.com/jaredbmit/damped-linoss> |
 | D-LinOSS OpenReview page | Current public framing for learned dissipation | <https://openreview.net/forum?id=dw2vxWVrA9> |
 | Discretax | JAX SSM ecosystem reference, formerly Linax | <https://github.com/camail-official/discretax> |
 
@@ -23,7 +24,7 @@ Status: active provenance record for public alpha.
 
 ## License Posture
 
-The package is planned as MIT because it is a pure math/runtime primitive with no novelty claim over LinOSS or D-LinOSS.
+The package is MIT-licensed because it is a pure math/runtime primitive with no novelty claim over LinOSS or D-LinOSS.
 
 ## Code Provenance (Framing-only)
 
@@ -40,7 +41,7 @@ The package is planned as MIT because it is a pure math/runtime primitive with n
 
 **License obligation:** None. The LinOSS algorithm is described in the public papers above; this package is an independently written implementation. The upstream repository uses the MIT license; this package is also MIT-licensed, but there is no dependency or code-sharing relationship that creates an attribution obligation beyond the paper citations already present in `CITATION.cff`.
 
-**Continuous.py provenance:** `damped_oscillator_closed_form` implements the analytic matrix-exponential solution for the forced damped harmonic oscillator. This technique is standard in the classical oscillator state-space literature (Hartikainen & Särkkä 2010; Solin & Särkkä 2014) and was motivated by 2026 work on closed-form damped oscillators for irregular time series (see the deep-research dossier section "Recent research trends" for the underlying line of work; no arXiv id is cited here to avoid fabricating an identifier for a paper whose exact metadata has not been independently verified).
+**Continuous.py provenance:** `damped_oscillator_closed_form` implements the analytic matrix-exponential solution for the forced damped harmonic oscillator. This technique is standard in the classical oscillator state-space literature (Hartikainen & Särkkä 2010; Solin & Särkkä 2014) and was motivated by 2026 work on closed-form damped oscillators for irregular time series.
 
 ## Evidence
 

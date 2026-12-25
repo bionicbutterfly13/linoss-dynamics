@@ -4,9 +4,9 @@
 
 ---
 
-## Where we are: v0.2.0 (current)
+## Where we are: v0.2.2 (current)
 
-v0.2.0 is the first PyPI release. The core is NumPy-only; optional probabilistic tools require SciPy.
+The 0.2 line is the first full release; 0.2.1 and 0.2.2 hardened input validation and numerical edge cases. The core is NumPy-only; optional probabilistic tools require SciPy.
 
 **Shipped in v0.2.0:**
 
@@ -27,7 +27,7 @@ Items below are research-grounded extensions identified in the oscillatory SSM l
 
 ### PLSO (piecewise locally stationary oscillatory) regimes
 
-PLSO (Wodeyar et al. 2021) models time series as piecewise-stationary oscillatory mixtures, using Kalman-based inference with proximal-gradient regularization over piecewise windows. The runtime-physics analog is a `switch_oscillator` primitive that can change frequency and damping parameters at detected change points while maintaining exact matrix-exponential transitions at each segment boundary. This builds naturally on `damped_oscillator_closed_form` and `oscillator_mats`. Effort: medium. No new external dependencies if the change-point detection is left to the caller.
+PLSO (Song, Ba and Brown 2021) models time series as piecewise-stationary oscillatory mixtures, using Kalman-based inference with proximal-gradient regularization over piecewise windows. The runtime-physics analog is a `switch_oscillator` primitive that can change frequency and damping parameters at detected change points while maintaining exact matrix-exponential transitions at each segment boundary. This builds naturally on `damped_oscillator_closed_form` and `oscillator_mats`. Effort: medium. No new external dependencies if the change-point detection is left to the caller.
 
 ### Switching state-space models
 
@@ -47,7 +47,7 @@ Recent 2024–2025 work combines Koopman latent linearizations with Kalman or en
 
 The largest open question in this research lineage is whether oscillator dynamics (LinOSS-family) and attractor memory (Hopfield-family) should converge into one substrate or remain composed primitives.
 
-The oscillatory SSM literature identifies this as the synthesis direction: "uncertainty-calibrated, continuous-time or irregular-time, second-order oscillatory SSMs that remain competitive at the scale of modern sequence benchmarks" (deep-research dossier, "Recent research trends"). The runtime-physics version of that synthesis is a unified oscillator + attractor library.
+One synthesis direction is uncertainty-calibrated, continuous-time or irregular-time, second-order oscillatory SSMs. The runtime-physics version of that synthesis is a unified oscillator + attractor library.
 
 `linoss-dynamics` v1.0 is committed to providing the unified primitives. Until then, downstream consumers compose `linoss-dynamics` with their own attractor layer (Hopfield/CAN-style). The API boundary is designed so that attractor state can be stored alongside oscillator state without structural changes — both are plain NumPy arrays passed explicitly.
 
@@ -77,4 +77,4 @@ The following are intentionally outside the scope of this package — use the ci
 
 ## Citations
 
-This roadmap draws from the LinOSS and D-LinOSS papers (Rusch & Rus 2024; Boyer, Rusch & Rus 2025), the classical oscillator-SSM literature (Hartikainen & Särkkä 2010; Solin & Särkkä 2014; Beck et al. 2018; Wodeyar et al. 2021), and the 2025–2026 research line on continuous-time and uncertainty-calibrated oscillatory SSMs. See `PROVENANCE.md` for full attribution and `CITATION.cff` for machine-readable citation metadata.
+This roadmap draws from the LinOSS and D-LinOSS papers (Rusch & Rus 2024; Boyer, Rusch & Rus 2025), the classical oscillator-SSM literature (Hartikainen & Särkkä 2010; Solin & Särkkä 2014; Beck et al. 2018; Song, Ba and Brown 2021; Wodeyar et al. 2021), and the 2025–2026 research line on continuous-time and uncertainty-calibrated oscillatory SSMs. See `PROVENANCE.md` for full attribution and `CITATION.cff` for machine-readable citation metadata.

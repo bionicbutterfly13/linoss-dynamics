@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Clarified how the package relates to the upstream LinOSS and D-LinOSS code,
+  corrected the PLSO citation and the v0.1.0 release note, and moved the
+  walkthrough to `docs/walkthrough.md`.
+- Pinned the ruff rule selection so lint results do not change with new ruff
+  defaults, and added a CI job that runs the SciPy-dependent tests.
+
 ## [0.2.2] — 2026-07-16
 
 ### Fixed
@@ -46,7 +54,7 @@
 
 ### Notes
 - Core remains NumPy-only. SciPy is gated behind the `[probabilistic]` extra.
-- v0.1.0 was never released to PyPI; v0.2.0 is the first PyPI release.
+- v0.1.0 was published to PyPI on 2026-05-05 as an early alpha.
 
 ## 0.1.0.dev0 — Unreleased (pre-release work)
 

@@ -17,7 +17,7 @@ The point is not to claim invention of LinOSS or D-LinOSS. The point is to make 
 
 ## The Smallest Thing the Package Does
 
-The core file is [`src/linoss_dynamics/solver.py`](src/linoss_dynamics/solver.py).
+The core file is [`src/linoss_dynamics/solver.py`](../src/linoss_dynamics/solver.py).
 
 The smallest useful call is `linoss_step(...)`.
 
@@ -59,7 +59,7 @@ In this package:
 - `A` controls stiffness, frequency, or recurrence pressure.
 - `G` controls damping, dissipation, or forgetting.
 
-That boundary is visible in `damped_linoss_step(...)` in [`src/linoss_dynamics/solver.py`](src/linoss_dynamics/solver.py).
+That boundary is visible in `damped_linoss_step(...)` in [`src/linoss_dynamics/solver.py`](../src/linoss_dynamics/solver.py).
 
 ```python
 import numpy as np
@@ -85,7 +85,7 @@ The bell analogy is useful.
 
 That separation gives you control. If a memory trace fades too quickly, change `G`. If it recurs at the wrong rhythm, change `A`. If those two ideas are folded into one parameter, you cannot tell whether a change came from altered rhythm or altered forgetting.
 
-The package validates that `G` is non-negative. Negative damping would inject energy instead of dissipating it, so [`InvalidDampingError`](src/linoss_dynamics/solver.py) is raised before the state update can pretend that bad physics is acceptable.
+The package validates that `G` is non-negative. Negative damping would inject energy instead of dissipating it, so [`InvalidDampingError`](../src/linoss_dynamics/solver.py) is raised before the state update can pretend that bad physics is acceptable.
 
 ## Inputs Let the Outside World Push the System
 
@@ -147,11 +147,11 @@ Without energy metrics, a state update can look plausible while quietly gaining 
 - Is the system settling?
 - Is the oscillator still ringing?
 
-The helpers `energy(...)`, `delta_energy(...)`, and `convergence_window(...)` live in [`src/linoss_dynamics/solver.py`](src/linoss_dynamics/solver.py). They are intentionally simple because their job is not to hide the dynamics. Their job is to make the dynamics easier to inspect.
+The helpers `energy(...)`, `delta_energy(...)`, and `convergence_window(...)` live in [`src/linoss_dynamics/solver.py`](../src/linoss_dynamics/solver.py). They are intentionally simple because their job is not to hide the dynamics. Their job is to make the dynamics easier to inspect.
 
 ## The Runtime Surface Stays Small
 
-The package boundary is documented in [`docs/architecture.md`](docs/architecture.md).
+The package boundary is documented in [`docs/architecture.md`](architecture.md).
 
 The core stays NumPy-only. It does not bring in JAX, Equinox, graph databases, agent frameworks, web servers, event buses, or host-application services.
 
@@ -165,9 +165,9 @@ That makes the package easier to embed in places where the original training sta
 
 Optional probabilistic tools are gated behind SciPy and live outside the core solver path:
 
-- [`src/linoss_dynamics/discretize.py`](src/linoss_dynamics/discretize.py)
-- [`src/linoss_dynamics/filters.py`](src/linoss_dynamics/filters.py)
-- [`src/linoss_dynamics/fit.py`](src/linoss_dynamics/fit.py)
+- [`src/linoss_dynamics/discretize.py`](../src/linoss_dynamics/discretize.py)
+- [`src/linoss_dynamics/filters.py`](../src/linoss_dynamics/filters.py)
+- [`src/linoss_dynamics/fit.py`](../src/linoss_dynamics/fit.py)
 
 Those modules support exact discretization, Kalman filtering, RTS smoothing, and simple oscillator parameter fitting. They are useful, but they are not required for the basic NumPy runtime step.
 
@@ -177,13 +177,13 @@ The verification pass found a few places where the package could silently accept
 
 Those fixes landed in the core runtime and optional probabilistic paths:
 
-- [`src/linoss_dynamics/solver.py`](src/linoss_dynamics/solver.py) now rejects non-finite state, parameter, forcing, damping, and `dt` values.
-- [`src/linoss_dynamics/stability.py`](src/linoss_dynamics/stability.py) now validates `A` and `G` shapes more strictly and rejects negative oscillator damping.
-- [`src/linoss_dynamics/continuous.py`](src/linoss_dynamics/continuous.py) avoids overflow/`NaN` in the strongly overdamped closed-form branch.
-- [`src/linoss_dynamics/discretize.py`](src/linoss_dynamics/discretize.py) validates process-noise covariance, oscillator parameters, and finite positive time steps.
-- [`src/linoss_dynamics/fit.py`](src/linoss_dynamics/fit.py) rejects invalid observations, bad forcing length, and invalid initial parameters before optimizer work starts.
+- [`src/linoss_dynamics/solver.py`](../src/linoss_dynamics/solver.py) now rejects non-finite state, parameter, forcing, damping, and `dt` values.
+- [`src/linoss_dynamics/stability.py`](../src/linoss_dynamics/stability.py) now validates `A` and `G` shapes more strictly and rejects negative oscillator damping.
+- [`src/linoss_dynamics/continuous.py`](../src/linoss_dynamics/continuous.py) avoids overflow/`NaN` in the strongly overdamped closed-form branch.
+- [`src/linoss_dynamics/discretize.py`](../src/linoss_dynamics/discretize.py) validates process-noise covariance, oscillator parameters, and finite positive time steps.
+- [`src/linoss_dynamics/fit.py`](../src/linoss_dynamics/fit.py) rejects invalid observations, bad forcing length, and invalid initial parameters before optimizer work starts.
 
-The public API reference in [`docs/api.md`](docs/api.md) and the unreleased notes in [`CHANGELOG.md`](CHANGELOG.md) were updated to match.
+The public API reference in [`docs/api.md`](api.md) and the release notes in [`CHANGELOG.md`](../CHANGELOG.md) were updated to match.
 
 ## What This Lets You Do That the Upstream Code Is Not Trying to Do
 
@@ -209,23 +209,14 @@ The short version:
 
 > `linoss-dynamics` turns LinOSS-style oscillator dynamics into a small runtime tool: explicit state in, explicit state out, energy metrics attached, damping kept separate, and no hidden framework dependency.
 
-## Verification State
+## Verification
 
-The current verification pass covered the test suite, static checks, import compilation, and runnable examples.
+Run the checks yourself from the repository root:
 
-```text
-uv run --extra probabilistic pytest tests -q
-142 passed
-
-uv run ruff check src tests
-All checks passed
-
-uv run python -m compileall -q src tests
-passed
+```bash
+python -m pip install -e ".[test,probabilistic]"
+python -m pytest tests -v --tb=short
+python -m ruff check src tests
 ```
 
-Examples `01` through `08` were also run successfully.
-
-That does not turn the package into a production-stable system. It is still public alpha, as stated in [`README.md`](README.md) and [`CLAIMS.md`](CLAIMS.md). What it does mean is narrower and more useful:
-
-the documented runtime surface now matches the behavior covered by tests, and the package fails earlier when callers pass physically or numerically invalid inputs.
+The package is public alpha, not a production-stable system, as stated in [`README.md`](../README.md) and [`CLAIMS.md`](../CLAIMS.md).
