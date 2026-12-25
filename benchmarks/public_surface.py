@@ -124,7 +124,7 @@ def _case_forbidden_claim_scan() -> dict[str, int]:
         "replaces the official",
         "complete active-inference",
     ]
-    files = [ROOT / "README.md", ROOT / "linOss-dynamics-walkthrough", ROOT / "docs" / "api.md"]
+    files = [ROOT / "README.md", ROOT / "docs" / "walkthrough.md", ROOT / "docs" / "api.md"]
     hits = []
     for path in files:
         text = path.read_text(encoding="utf-8").lower()
